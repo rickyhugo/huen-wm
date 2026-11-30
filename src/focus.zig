@@ -42,7 +42,7 @@ var focus_lost: f64 = -std.math.inf(f64);
 var reclaim = false;
 
 // A workspace switch within about 250 ms of an activation makes the applications involved wait on WindowServer for 300
-// to 500 ms. Every AX call to them times out meanwhile, so their windows go stale and block placement.
+// to 500 ms. Every AX call to them times out meanwhile, so their windows go stale and wait to be placed until they answer.
 const activation_settle = 0.3;
 var activated: f64 = -std.math.inf(f64);
 
