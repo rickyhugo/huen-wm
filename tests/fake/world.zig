@@ -198,7 +198,7 @@ pub const World = struct {
             defer members.deinit(allocator);
             for (self.windows.items) |*candidate| if (candidate.pid == owner.pid) members.append(allocator, candidate) catch @panic("out of memory");
             std.mem.sort(*Window, members.items, {}, frontFirst);
-            for (members.items) |member| self.observe(owner, member.*, members.items);
+            for (members.items) |member| self.observe(owner, member.*);
         }
     }
 
@@ -206,15 +206,11 @@ pub const World = struct {
         return first.stacking > second.stacking;
     }
 
-    fn observe(self: *World, owner: App, truth: Window, siblings: []const *Window) void {
+    fn observe(self: *World, owner: App, truth: Window) void {
         const entry = self.record(truth.identity) orelse created: {
             self.records.append(allocator, .{ .identity = truth.identity, .observation = std.mem.zeroes(abi.Window), .original = truth.frame }) catch @panic("out of memory");
             break :created &self.records.items[self.records.items.len - 1];
         };
-        // native/platform.m pairs an AX window with on-screen bounds only when no other window of its
-        // application has a frame within 4 points, so two such windows are both not on screen.
-        var matching: usize = 0;
-        for (siblings) |sibling| matching += @intFromBool(framesNear(sibling.frame, truth.frame, 4));
         var in_front: u32 = 0;
         for (self.windows.items) |member| in_front += @intFromBool(member.stacking > truth.stacking and !member.minimized and self.listed(member.frame));
         var observation = entry.observation;
@@ -224,7 +220,8 @@ pub const World = struct {
         observation.stale = false;
         observation.minimized = truth.minimized;
         observation.fullscreen = truth.fullscreen;
-        observation.onscreen = matching == 1 and !truth.minimized and self.listed(truth.frame);
+        // native/platform.m finds the window's ID in WindowServer's on-screen list, which leaves out minimized windows.
+        observation.onscreen = !truth.minimized and self.listed(truth.frame);
         observation.public_window_id = if (observation.onscreen) @truncate(truth.identity) else 0;
         observation.hit_eligible = observation.public_window_id != 0;
         observation.focused = self.focused == truth.identity;

@@ -31,6 +31,23 @@ pub fn @"a hidden window returns to its tile when its workspace shows"(manager: 
     try expectFrame(manager.frame(hidden), .{ .left = 8, .top = 33, .width = 1424, .height = 859 }, "the window on its tile");
 }
 
+/// A browser opens a new window on the frame of its last one.
+pub fn @"two windows of one application that open on one frame leave the screen with their workspace and take focus when it shows"(manager: *Manager) !void {
+    const browser = manager.addApp("com.example.browser");
+    const shared: Rect = .{ .left = 100, .top = 100, .width = 800, .height = 600 };
+    const first = manager.addWindow(browser, .{ .title = "First", .frame = shared });
+    const second = manager.addWindow(browser, .{ .title = "Second", .frame = shared });
+    try manager.start();
+    manager.tick(3);
+    try manager.run("workspace 2");
+    manager.tick(3);
+    try expect(manager.atCorner(first) and manager.atCorner(second), "both windows out of sight, got window {d} at ({d}, {d}) and window {d} at ({d}, {d})", .{ first, manager.frame(first).left, manager.frame(first).top, second, manager.frame(second).left, manager.frame(second).top });
+    try manager.run("workspace 1");
+    manager.tick(3);
+    const focused = manager.keyboardFocus();
+    try expect(focused == first or focused == second, "window {d} or {d} to have keyboard focus, got window {?d}", .{ first, second, focused });
+}
+
 pub fn @"quit restores every window to the frame it had before the manager started"(manager: *Manager) !void {
     const editor = manager.addApp("com.example.editor");
     const terminal = manager.addApp("com.example.terminal");

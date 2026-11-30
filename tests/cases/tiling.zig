@@ -6,6 +6,21 @@ const expectFrame = suite.expectFrame;
 
 // The built-in display's usable area is (0, 25, 1440, 875). The gap of 8 points insets it to (8, 33, 1424, 859).
 
+/// A browser opens a new window on the frame of its last one. The halves are those of the case above.
+pub fn @"two windows of one application that open on one frame split the display"(manager: *Manager) !void {
+    const browser = manager.addApp("com.example.browser");
+    const shared: Rect = .{ .left = 100, .top = 100, .width = 800, .height = 600 };
+    const first = manager.addWindow(browser, .{ .title = "First", .frame = shared });
+    const second = manager.addWindow(browser, .{ .title = "Second", .frame = shared });
+    try manager.start();
+    manager.tick(3);
+    const left_half: Rect = .{ .left = 8, .top = 33, .width = 708, .height = 859 };
+    const right_half: Rect = .{ .left = 724, .top = 33, .width = 708, .height = 859 };
+    const first_on_left = manager.frame(first).left < manager.frame(second).left;
+    try expectFrame(manager.frame(if (first_on_left) first else second), left_half, "the window on the left half");
+    try expectFrame(manager.frame(if (first_on_left) second else first), right_half, "the window on the right half");
+}
+
 /// Two halves at ratio 0.5 keep 8 points between them: (1424 - 8) / 2 = 708 points each.
 pub fn @"two windows split the display at the configured gap"(manager: *Manager) !void {
     const editor = manager.addApp("com.example.editor");
