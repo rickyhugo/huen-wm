@@ -154,6 +154,10 @@ static double lastProcessScan = 0;
 // A scan of one application that timed out waits this long before the next, so a busy application cannot stall every tick.
 static double processScanRetryTime = 0;
 static BOOL serviceActive = NO;
+// While macOS slides to another native Space, WindowServer can list the windows of both Spaces as on screen.
+// Scans wait until the slide ends, so the layout never takes in windows of the Space being left.
+static double spaceChangeDeadline = 0;
+static BOOL scansHeld(void) { return CACurrentMediaTime() < spaceChangeDeadline; }
 static void scanAndTick(pid_t process);
 static BOOL stopping;
 static NSString *configPath;
@@ -357,7 +361,7 @@ static void observationCallback(AXObserverRef observer, AXUIElementRef element, 
         // Place a new window now instead of at the next timer tick. The scan runs outside this AX callback.
         dispatch_async(dispatch_get_main_queue(), ^{
             pid_t target = settleProcess;
-            if (serviceActive && CACurrentMediaTime() - (target ? lastProcessScan : lastScan) > 0.005) scanAndTick(target);
+            if (serviceActive && !scansHeld() && CACurrentMediaTime() - (target ? lastProcessScan : lastScan) > 0.005) scanAndTick(target);
         });
         return;
     }
@@ -592,7 +596,7 @@ size_t platform_windows(WMWindow *output, size_t capacity) {
 }
 
 size_t platform_refresh_windows(WMWindow *output, size_t capacity) {
-    if (commandScanNeeded || CACurrentMediaTime() - lastScan > 2) {
+    if (!scansHeld() && (commandScanNeeded || CACurrentMediaTime() - lastScan > 2)) {
         dirty = NO; commandScanNeeded = NO;
         lastScan = CACurrentMediaTime();
         scanningForCommand = YES;
@@ -1324,7 +1328,14 @@ int platform_main(int argc, char **argv) {
         // Neither event reaches an AX observer: a terminated application's windows go away, and a native Space change
         // changes which windows WindowServer lists.
         [workspaceCenter addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) { (void)notification; markChanged(); }];
-        [workspaceCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) { (void)notification; markChanged(); }];
+        [workspaceCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) {
+            (void)notification;
+            double now = CACurrentMediaTime();
+            spaceChangeDeadline = now + 0.7;
+            // Settle scans that the hold would cut short keep running for 0.3 seconds after it.
+            if (now < settleScanDeadline) settleScanDeadline = MAX(settleScanDeadline, spaceChangeDeadline + 0.3);
+            markChanged();
+        }];
         [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.screenIsUnlocked" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) { (void)notification; requestSettleScans(0); }];
         [workspaceCenter addObserverForName:NSWorkspaceSessionDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification) { (void)notification; requestSettleScans(0); }];
         NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 / 60 repeats:YES block:^(NSTimer *timerValue) {
@@ -1342,7 +1353,7 @@ int platform_main(int argc, char **argv) {
             BOOL pressed = NSEvent.pressedMouseButtons & 1;
             if (!pressed) {
                 pressedWindow = 0;
-                if (pointerMoving) { pointerMoving = NO; scanAndTick(0); }
+                if (pointerMoving) { pointerMoving = NO; if (!scansHeld()) scanAndTick(0); }
             } else if (!pointerPressed && !(NSEvent.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand))) {
                 WMPoint pointer;
                 if (platform_pointer(&pointer)) for (NSDictionary *window in (NSArray *)CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID))) {
@@ -1358,7 +1369,7 @@ int platform_main(int argc, char **argv) {
             pointerPressed = pressed;
             BOOL settling = now < settleScanDeadline;
             // Slightly under three 60 Hz ticks, so settle scans of every application run every 50 ms instead of every fourth tick.
-            if (pointerMoving || dragActive) {
+            if (pointerMoving || dragActive || scansHeld()) {
             } else if ((dirty && now - lastScan > 0.15) || (settling && !settleProcess && now - lastScan > 0.045) || now - lastScan > 2) scanAndTick(0);
             else if (settling && settleProcess && now - lastProcessScan > 0.012 && now > processScanRetryTime) scanAndTick(settleProcess);
             // A window's corner can change without a notification or a frame change, as when its toolbar is hidden.
