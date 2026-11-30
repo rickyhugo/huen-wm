@@ -9,7 +9,7 @@ pub const max_edges = 2046;
 pub const max_homes = 10;
 pub const LogicalIndex = u16;
 pub const Scope = struct { config: []const u8, filter: []const u8, boot: []const u8 };
-pub const KeyKind = enum { identifier, document };
+pub const KeyKind = enum { window };
 pub const StableKey = struct {
     bundle: []const u8,
     pid: i32,
@@ -34,8 +34,7 @@ pub const NativeAttributes = extern struct {
             .pid = self.pid,
             .launch = self.launch,
             .kind = switch (self.kind) {
-                1 => .identifier,
-                2 => .document,
+                1 => .window,
                 else => return error.InvalidKey,
             },
             .value = try terminated(&self.value),
@@ -183,7 +182,6 @@ pub fn validateKey(key: StableKey) !void {
     if (key.pid <= 0 or !std.math.isFinite(key.launch) or key.launch <= 0 or
         !textValid(key.bundle, 256, false) or !textValid(key.value, 2048, false) or
         !textValid(key.role, 128, false) or !textValid(key.subrole, 128, true)) return error.InvalidKey;
-    if (key.kind == .document and std.mem.indexOfScalar(u8, key.value, ':') == null) return error.InvalidKey;
 }
 
 fn ratioValid(ratio: f64) bool {

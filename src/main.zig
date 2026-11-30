@@ -91,7 +91,7 @@ export fn wm_tick() void {
     desktop.ensureSelection();
     routing.trackCurrentDisplay();
     placer.reconcile();
-    if (checkpoint.takeFocusPending()) {
+    if (checkpoint.takeFocusPending() or focus.takeReclaim()) {
         focus.focusWorkspace(desktop.displays()[desktop.activeDisplay()].identity, null);
     }
 }

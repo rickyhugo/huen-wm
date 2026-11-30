@@ -33,6 +33,11 @@ var hover_requested: f64 = -std.math.inf(f64);
 // When the window that had focus last went away, so focus that macOS then hands to another window is not taken for a request.
 var focus_lost: f64 = -std.math.inf(f64);
 
+// Keyboard focus belongs to a window shown on the selected display, or to no window. Focus that lands on a hidden window
+// without a request, as when macOS hands it to another window of an application whose focused window closed, goes back
+// to the shown workspace at the end of the tick.
+var reclaim = false;
+
 // A workspace switch within about 250 ms of an activation makes the applications involved wait on WindowServer for 300
 // to 500 ms. Every AX call to them times out meanwhile, so their windows go stale and block placement.
 const activation_settle = 0.3;
@@ -131,20 +136,23 @@ pub fn observe(observed: ?u64, settle: bool) void {
     };
     if (observed == last_observed_focus) return;
     const previous = last_observed_focus;
-    // A request is focus that an application took for a window on a hidden workspace, as when a link opens in a browser there.
-    // A new window that a rule placed there is not a request. Neither is focus that macOS moves there because the focused
-    // window went away, nor focus that comes back to the window that had it last, such as one that a command sent there.
+    // A request is focus that an application took for a window on a hidden workspace, as when a link opens in a browser there
+    // or the user switches to that application. A new window that a rule placed there is not a request. Neither is focus
+    // that macOS moves there because the focused window went away.
     const requested = if (observed) |identity| requested: {
-        if (desktop.isSuspended() or (focus_history.count > 0 and focus_history.entries[0] == identity)) break :requested false;
-        const window = desktop.windows()[desktop.windowIndex(identity) orelse break :requested false];
-        const slot = desktop.displayIndex(window.display) orelse break :requested false;
-        if (!window.eligible() or window.workspace == desktop.displays()[slot].workspace) break :requested false;
+        if (desktop.isSuspended() or !onHiddenWorkspace(identity)) break :requested false;
+        const window = desktop.windows()[desktop.windowIndex(identity).?];
         const now = native.platform_monotonic();
         if (now - window.discovered < 1.0) break :requested false;
         const asked = if (previous) |holder| focusable(holder) else now - focus_lost > 1.0;
         break :requested asked and (!settle or native.platform_focused_window() == identity);
     } else false;
     if (requested and (!settle or scene.pending())) return;
+    if (!requested and !desktop.isSuspended() and !scene.pending()) if (observed) |identity| if (onHiddenWorkspace(identity)) {
+        last_observed_focus = observed;
+        reclaim = true;
+        return;
+    };
     if (previous) |holder| if (!focusable(holder)) {
         focus_lost = native.platform_monotonic();
     };
@@ -227,6 +235,12 @@ pub fn neighbor(sourceIndex: usize, direction: Direction) ?usize {
     return result;
 }
 
+fn onHiddenWorkspace(identity: u64) bool {
+    const window = desktop.windows()[desktop.windowIndex(identity) orelse return false];
+    const slot = desktop.displayIndex(window.display) orelse return false;
+    return window.eligible() and window.workspace != desktop.displays()[slot].workspace;
+}
+
 pub fn focusable(identity: u64) bool {
     const window = desktop.windows()[desktop.windowIndex(identity) orelse return false];
     return window.eligible() and desktop.displayIndex(window.display) != null;
@@ -255,6 +269,10 @@ fn focusWorkspaceTarget(displayIdentity: u32, focus_target: ?u64) ?u64 {
         }
         if (requestFocus(identity) == .failed) return null;
         requested = identity;
+    } else {
+        activated = native.platform_monotonic();
+        native.platform_clear_focus();
+        focused = null;
     }
     select(displayIdentity);
     return requested;
@@ -262,6 +280,11 @@ fn focusWorkspaceTarget(displayIdentity: u32, focus_target: ?u64) ?u64 {
 
 pub fn focusWorkspace(displayIdentity: u32, focus_target: ?u64) void {
     _ = focusWorkspaceTarget(displayIdentity, focus_target);
+}
+
+pub fn takeReclaim() bool {
+    defer reclaim = false;
+    return reclaim;
 }
 
 pub fn observeCommandState() void {
@@ -344,10 +367,9 @@ pub fn dropMissing() void {
     };
 }
 
-pub fn dropIfHidden() void {
-    if (focused) |identity| if (desktop.windowIndex(identity)) |index| if (!desktop.windows()[index].visible()) {
-        focused = null;
-    };
+// A command that sent the focused window to a hidden workspace moves keyboard focus to the shown one.
+pub fn leaveHidden(displayIdentity: u32) void {
+    if (focused) |identity| if (onHiddenWorkspace(identity)) focusWorkspace(displayIdentity, null);
 }
 
 pub fn rename(ghost: u64, successor: u64) void {

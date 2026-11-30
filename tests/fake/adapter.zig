@@ -123,6 +123,10 @@ export fn platform_focus(identity: u64) bool {
     return true;
 }
 
+export fn platform_clear_focus() void {
+    world.focused = 0;
+}
+
 export fn platform_focused_window() u64 {
     const identity = world.focused;
     if (identity == 0 or world.window(identity) == null) return 0;

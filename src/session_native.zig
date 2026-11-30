@@ -32,9 +32,9 @@ fn attribute(element: macos.AXUIElementRef, name: [*:0]const u8, output: []u8) i
     return if (copyString(copied, output)) 1 else -1;
 }
 
-export fn huen_session_identify(element: ?macos.AXUIElementRef, pid: i32, output: *NativeAttributes) bool {
+export fn huen_session_identify(element: ?macos.AXUIElementRef, pid: i32, window_id: u32, output: *NativeAttributes) bool {
     const window = element orelse return false;
-    if (pid <= 0) return false;
+    if (pid <= 0 or window_id == 0) return false;
     output.* = std.mem.zeroes(NativeAttributes);
     var actual_pid: i32 = 0;
     if (macos.AXUIElementGetPid(window, &actual_pid) != macos.ax_success or actual_pid != pid) return false;
@@ -50,17 +50,9 @@ export fn huen_session_identify(element: ?macos.AXUIElementRef, pid: i32, output
         !copyString(bundle, &output.bundle) or
         attribute(window, "AXRole", &output.role) != 1 or
         attribute(window, "AXSubrole", &output.subrole) < 0) return false;
-    const identifier = attribute(window, "AXIdentifier", &output.value);
-    if (identifier < 0) return false;
-    output.kind = if (identifier != 0) 1 else 2;
-    if (identifier != 0) return true;
-    if (attribute(window, "AXDocument", &output.value) != 1) return false;
-    const string_class = macos.objc_getClass("NSString") orelse return false;
-    const url_class = macos.objc_getClass("NSURL") orelse return false;
-    const text = macos.message(fn (macos.Object, macos.Selector, [*:0]const u8) callconv(.c) ?macos.Object)(string_class, macos.selector("stringWithUTF8String:"), @ptrCast(&output.value)) orelse return false;
-    const document = macos.message(fn (macos.Object, macos.Selector, macos.Object) callconv(.c) ?macos.Object)(url_class, macos.selector("URLWithString:"), text) orelse return false;
-    const scheme = macos.send(document, "scheme") orelse return false;
-    return macos.count(scheme, "length") > 0;
+    output.kind = 1;
+    _ = std.fmt.bufPrintSentinel(&output.value, "{d}", .{window_id}, 0) catch return false;
+    return true;
 }
 
 export fn huen_session_display_uuid(display: u32, output: [*]u8, capacity: usize) bool {

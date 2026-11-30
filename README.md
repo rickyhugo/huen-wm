@@ -1,6 +1,6 @@
 # huen-wm
 
-A tiling window manager for macOS that keeps SIP on and its hands off private APIs. You write the config in Lua, and your windows stay tidy.
+A tiling window manager for macOS that keeps SIP on. You write the config in Lua, and your windows stay tidy.
 
 - **Layouts:** dwindle splits, master layout, and tabbed or stacked groups.
 - **Workspaces:** switch with a snapshot fade, per monitor or routed across monitors.

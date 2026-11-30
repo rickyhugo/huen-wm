@@ -34,6 +34,8 @@ bool platform_read_frame(uint64_t identity, WMRect *frame);
 // Returns whether the readback is near `frame`. A window that did not get there stays eligible for restore.
 bool platform_adopt_original(uint64_t identity, WMRect frame, WMRect *actual);
 bool platform_focus(uint64_t identity);
+// Activates the manager, which has no windows, so no window has keyboard focus.
+void platform_clear_focus(void);
 uint64_t platform_focused_window(void);
 uint64_t platform_launch(const char *bundle, bool new_instance, bool hidden);
 int platform_regex_match(const char *pattern, const char *text, size_t length);

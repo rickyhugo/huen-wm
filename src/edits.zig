@@ -226,7 +226,7 @@ pub fn run(command: commands.Command, slot: usize) reply.Reply {
             if (workspace == source.workspace and destination == source.display) return reply.json(.{ .ok = true, .changed = false });
             if (command == .send_to_workspace) {
                 if (!routing.route(resolved, &.{}, .{ .index = sourceIndex, .display = destination, .workspace = workspace })) return reply.failure(journal.lastError() orelse "MonitorRoutingFailed");
-                focus.dropIfHidden();
+                focus.leaveHidden(desktop.displays()[slot].identity);
                 native.platform_config_changed();
                 return reply.json(.{ .ok = true });
             }
