@@ -20,6 +20,7 @@ const modules = .{
     @import("cases/monitors.zig"),
     @import("cases/commands.zig"),
     @import("cases/focus.zig"),
+    @import("cases/stalls.zig"),
 };
 
 comptime {

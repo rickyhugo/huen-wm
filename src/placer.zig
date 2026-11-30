@@ -74,7 +74,8 @@ pub const Transaction = struct {
             };
             if (!included) continue;
             if (desktop.displayBlocked(window.display)) return error.NativeFullscreenBlocksPlacement;
-            if (window.observation.stale and (window.observation.onscreen or window.parked)) return error.StaleWindowBlocksPlacement;
+            // A window whose application does not answer stays where it is and keeps its parking ownership. Reconciliation
+            // places it once its application answers, so one busy application does not hold back every other window.
             if (!window.eligible()) continue;
             var frame: Rect = undefined;
             if (!native.platform_read_frame(window.identity, &frame)) return error.PlacementSnapshotUnreadable;
