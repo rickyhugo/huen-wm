@@ -75,6 +75,7 @@ pub const all = [_]Case{
     .{ .name = "a window whose application did not answer during a workspace switch leaves the screen once it answers" },
     .{ .name = "a hidden window whose application did not answer during a workspace switch shows on its tile once it answers" },
     .{ .name = "a workspace switch shows the other workspace when an application stops answering after the last scan" },
+    .{ .name = "a workspace switch shows the other workspace when an application stops answering partway through it" },
     .{ .name = "the WMWindow mirror matches native/platform.h" },
     .{ .name = "the other C struct mirrors match their headers" },
 };

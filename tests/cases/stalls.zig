@@ -70,3 +70,11 @@ pub fn @"a workspace switch shows the other workspace when an application stops 
     try manager.run("workspace 2");
     try expectTerminalShown(manager, desk);
 }
+
+/// The browser answers the manager's first frame read during the switch and no request after it.
+pub fn @"a workspace switch shows the other workspace when an application stops answering partway through it"(manager: *Manager) !void {
+    const desk = try twoWorkspaces(manager);
+    manager.stallApp(desk.browser_app, 1);
+    try manager.run("workspace 2");
+    try expectTerminalShown(manager, desk);
+}
