@@ -63,3 +63,10 @@ pub fn @"a hidden window whose application did not answer during a workspace swi
     manager.tick(2);
     try expectFrame(manager.frame(desk.terminal), .{ .left = 8, .top = 33, .width = 1424, .height = 859 }, "the terminal window on its tile");
 }
+
+pub fn @"a workspace switch shows the other workspace when an application stops answering after the last scan"(manager: *Manager) !void {
+    const desk = try twoWorkspaces(manager);
+    manager.stallApp(desk.browser_app, 0);
+    try manager.run("workspace 2");
+    try expectTerminalShown(manager, desk);
+}

@@ -74,11 +74,12 @@ pub const Transaction = struct {
             };
             if (!included) continue;
             if (desktop.displayBlocked(window.display)) return error.NativeFullscreenBlocksPlacement;
-            // A window whose application does not answer stays where it is and keeps its parking ownership. Reconciliation
-            // places it once its application answers, so one busy application does not hold back every other window.
+            // A window whose application does not answer, whether the last scan saw it or not, stays where it is and keeps
+            // its parking ownership. Reconciliation places it once its application answers, so one busy application does
+            // not hold back every other window.
             if (!window.eligible()) continue;
             var frame: Rect = undefined;
-            if (!native.platform_read_frame(window.identity, &frame)) return error.PlacementSnapshotUnreadable;
+            if (!native.platform_read_frame(window.identity, &frame)) continue;
             originals[index] = frame;
         }
         return .{ .store = store, .intent = intent, .screens = screens, .originals = originals, .selected = desktop.selected() };
