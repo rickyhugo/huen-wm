@@ -19,6 +19,7 @@ const modules = .{
     @import("cases/overlap.zig"),
     @import("cases/monitors.zig"),
     @import("cases/commands.zig"),
+    @import("cases/focus.zig"),
 };
 
 comptime {
@@ -270,6 +271,11 @@ pub const Manager = struct {
         const Item = struct { display: u32, index: usize, active: bool };
         for (try self.parse([]const Item, "workspaces")) |item| if (item.active and item.display == self.world.displays.items[0].identity) return item.index;
         return error.NoActiveWorkspace;
+    }
+
+    /// The window that keys reach, or null when no window has keyboard focus.
+    pub fn keyboardFocus(self: *Manager) ?u64 {
+        return if (self.world.focused == 0) null else self.world.focused;
     }
 
     /// Where the fake screen shows the window.

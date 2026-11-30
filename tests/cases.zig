@@ -65,6 +65,10 @@ pub const all = [_]Case{
     .{ .name = "workspace previous returns to the workspace shown before the last switch" },
     .{ .name = "close closes the focused window and the other window gets the whole area" },
     .{ .name = "reload applies a changed gap to the tiles" },
+    .{ .name = "switching to an empty workspace leaves no window with keyboard focus" },
+    .{ .name = "send-to-workspace gives keyboard focus to the window left on the shown workspace" },
+    .{ .name = "closing the last window of a workspace gives no window on a hidden workspace keyboard focus" },
+    .{ .name = "switching to an application from an empty workspace shows its workspace when focus_on_activate is on" },
     .{ .name = "the WMWindow mirror matches native/platform.h" },
     .{ .name = "the other C struct mirrors match their headers" },
 };
