@@ -4,7 +4,7 @@
 
 `src/session.zig` stores logical intent for a normal manager restart while applications remain open.
 The module does not restore windows itself.
-It does not persist native recovery authority, AX objects, native window IDs, or original frames.
+It does not persist native recovery authority, AX objects, or original frames.
 Session enablement, engine conversion, native record lookup, and lifecycle wiring belong to the caller.
 There is no background or dirty checkpoint writer.
 
@@ -75,7 +75,7 @@ Configuration identity and filter each occupy fewer than 4096 bytes.
 
 `native/session.h` defines `HuenSessionAttributes`.
 `NativeAttributes` is its Zig `extern struct` mirror.
-The platform adapter passes its retained `AXUIElementRef` and PID to `huen_session_identify`.
+The platform adapter passes its retained `AXUIElementRef`, PID, and WindowServer window ID to `huen_session_identify`.
 The helper does not inspect the platform adapter's private records.
 Calls belong on the native adapter's normal AX thread.
 There are no AX calls during JSON parsing.
@@ -83,13 +83,12 @@ There are no AX calls during JSON parsing.
 A key requires the exact bundle ID, PID, and `NSRunningApplication.launchDate`.
 It also requires a nonempty AX role.
 An unavailable subrole is represented by an empty string.
-The discriminator is a nonempty `AXIdentifier`, or an `AXDocument` URL when the identifier is unavailable.
-Role and subrole participate in both forms.
+The discriminator is the window's WindowServer window ID in decimal, with key kind `window`.
+WindowServer assigns every window its own ID, and a window keeps it until it closes, so every window that the manager manages has a key.
 Invalid types, truncated UTF-8, embedded NUL bytes, and malformed required attributes return false.
-An invalid identifier does not fall back to a document.
-The helper never uses a title, frame, private CG ID, or heuristic fingerprint.
+The helper never uses a title, frame, or heuristic fingerprint.
 
-The native capacities, including termination, are 256 bytes for bundle, 2048 for identifier or document, and 128 each for role and subrole.
+The native capacities, including termination, are 256 bytes for bundle, 2048 for the window ID, and 128 each for role and subrole.
 `NativeAttributes.key()` borrows strings from the attributes object.
 The caller retains that object until encoding or copies the strings into checkpoint-owned memory.
 `huen_session_display_uuid` optionally supplies a public display UUID hint.
@@ -106,8 +105,6 @@ Counts describe saved records.
 `count` is the number of unique pairs.
 Current-only keys are unmatched discovery candidates.
 Process replacement and reboot do not match.
-A closed and recreated window that reuses the same complete identifier within one process remains a residual risk.
-Public AX attributes cannot eliminate that risk.
 
 ## Lifecycle API
 
@@ -208,8 +205,8 @@ ambiguous matches, unavailable live metadata, error count, and the last error.
 The native unit uses public AppKit, Foundation, and ApplicationServices APIs.
 Strict Objective-C compilation and a linked Zig 0.17 module probe compile the public paths.
 The headless probe exercises bounded JSON conversion and strict duplicate matching without AX calls or session-file access.
-Combined native acceptance verifies public AXIdentifier reads, mode-0600 clean checkpoints, manager restart matching, native geometry and focus, group child selection, duplicate rejection, and missing-metadata skips on one display.
-Power-loss durability, document-URL fallback, and multi-display routing remain unverified.
+Combined native acceptance verifies mode-0600 clean checkpoints, manager restart matching, native geometry and focus, group child selection, duplicate rejection, and missing-metadata skips on one display.
+Power-loss durability and multi-display routing remain unverified.
 See [workspace controls verification](workspace-controls-verification.md).
 
 ## Placement memory

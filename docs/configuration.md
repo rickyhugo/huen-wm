@@ -60,7 +60,7 @@ Set `swipe = { enabled = true, fingers = 3 }` to switch workspaces with a trackp
 
 ## Sessions and placement memory
 
-Set `session = { enabled = true }` to save logical layout after clean original-frame restoration. A normal manager restart can restore uniquely identified windows while their applications remain open. Missing or ambiguous public identities remain unmatched. This does not restore arbitrary application relaunches or reboots. See [session continuity](session.md).
+Set `session = { enabled = true }` to save logical layout after clean original-frame restoration. A normal manager restart restores every window whose application stayed open, matched by its WindowServer window ID. This does not restore arbitrary application relaunches or reboots. See [session continuity](session.md).
 
 `placement_memory = true` is the default. When an application quits, the manager remembers the workspace and floating state of each of its windows for 30 seconds. A window that the relaunched application opens returns to its remembered workspace. A clean manager exit also stores each window's placement, and the next start applies it for 60 seconds. A rule with a workspace takes priority. Set `placement_memory = false` to remember, store, and apply nothing. `status.placement_memory` reports the number of unexpired entries and the number of windows placed from memory. See [placement memory](session.md#placement-memory).
 

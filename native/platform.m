@@ -460,7 +460,7 @@ static void scanWindows(pid_t onlyProcess) {
 
 bool platform_session_attributes(uint64_t identity, HuenSessionAttributes *output) {
     for (WindowRecord *record in records) if (record.observation.identity == identity && !record.observation.stale && !record.observation.minimized && !record.observation.fullscreen) {
-        return huen_session_identify(record.element, record.observation.pid, output);
+        return huen_session_identify(record.element, record.observation.pid, record.windowID, output);
     }
     return false;
 }
