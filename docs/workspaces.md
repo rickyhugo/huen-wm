@@ -6,7 +6,7 @@ Monitors select workspaces independently by default. Optional `workspace_monitor
 
 ## Focus
 
-Returning to a workspace restores its last eligible focused window, with managed fullscreen taking priority. Set `workspace_back_and_forth = true` to make selecting the current workspace return to the previous one. Closed, minimized, or unavailable windows do not receive focus.
+Returning to a workspace restores its last eligible focused window, with managed fullscreen taking priority. Set `workspace_back_and_forth = true` to make selecting the current workspace return to the previous one. Closed, minimized, or unavailable windows do not receive focus. A window that the manager does not manage, as one in native fullscreen, can still have keyboard focus. The manager leaves that focus alone and records it on no workspace. When the window leaves native fullscreen or the Dock with focus, the manager handles that focus as new focus.
 
 Keyboard focus stays on the shown workspace, as in Hyprland. A workspace with no window to focus leaves no window focused: the manager takes keyboard focus itself, so keys reach no hidden window. `send-to-workspace` and `move-app` move focus off the windows they hide. When macOS hands focus to a window on a hidden workspace without a request, as when the focused window closes and its application focuses another of its windows, focus returns to the shown workspace.
 
