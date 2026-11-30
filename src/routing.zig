@@ -346,7 +346,7 @@ pub fn moveApp(request: commands.MoveApp, slot: usize) reply.Reply {
             first_error = journal.lastError() orelse "MonitorRoutingFailed";
         }
     }
-    focus.dropIfHidden();
+    focus.leaveHidden(desktop.displays()[slot].identity);
     if (moved > 0) native.platform_config_changed();
     if (first_error) |message| return reply.json(.{ .@"error" = true, .err_message = message, .moved = moved });
     return reply.json(.{ .ok = true, .moved = moved });

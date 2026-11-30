@@ -601,6 +601,10 @@ bool platform_focus(uint64_t identity) {
     return false;
 }
 
+void platform_clear_focus(void) {
+    if (!NSApp.active) [NSApp activateIgnoringOtherApps:YES];
+}
+
 uint64_t platform_focused_window(void) {
     NSRunningApplication *application = NSWorkspace.sharedWorkspace.frontmostApplication;
     if (!application) return 0;
