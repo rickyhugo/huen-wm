@@ -70,6 +70,7 @@ pub const all = [_]Case{
     .{ .name = "closing the last window of a workspace gives no window on a hidden workspace keyboard focus" },
     .{ .name = "switching to an application from an empty workspace shows its workspace when focus_on_activate is on" },
     .{ .name = "a window in native fullscreen takes keyboard focus without a transition error" },
+    .{ .name = "a window that leaves native fullscreen gets keyboard focus when its workspace shows again" },
     .{ .name = "the WMWindow mirror matches native/platform.h" },
     .{ .name = "the other C struct mirrors match their headers" },
 };

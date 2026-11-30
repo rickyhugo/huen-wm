@@ -73,3 +73,23 @@ pub fn @"a window in native fullscreen takes keyboard focus without a transition
     const status = try manager.parse(suite.Status, "status");
     try expect(status.transition_error == null, "no transition error, got {?s}", .{status.transition_error});
 }
+
+pub fn @"a window that leaves native fullscreen gets keyboard focus when its workspace shows again"(manager: *Manager) !void {
+    const editor = manager.addApp("com.example.editor");
+    const player = manager.addApp("com.example.player");
+    const code = manager.addWindow(editor, .{ .title = "Code" });
+    const video = manager.addWindow(player, .{ .title = "Video" });
+    try manager.start();
+    manager.tick(3);
+    manager.userFocus(code);
+    manager.tick(2);
+    manager.enterNativeFullscreen(video);
+    manager.tick(3);
+    manager.exitNativeFullscreen(video);
+    manager.tick(3);
+    try manager.run("workspace 2");
+    manager.tick(3);
+    try manager.run("workspace 1");
+    manager.tick(3);
+    try expect(manager.keyboardFocus() == video, "window {d} to have keyboard focus, got window {?d}", .{ video, manager.keyboardFocus() });
+}

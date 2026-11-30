@@ -19,6 +19,9 @@ const Direction = commands.Direction;
 var focused: ?u64 = null;
 var focus_history: history.Ring = .{};
 var last_observed_focus: ?u64 = null;
+// Focus observed on a window that the manager did not manage then, as one in native fullscreen. Focus that stays on it
+// counts as a change once the manager manages the window.
+var unrecorded_focus: ?u64 = null;
 var last_requested: ?u64 = null;
 // A keyboard jump that animates to another workspace focuses its window when the transition commits.
 var warp_on_focus: ?u64 = null;
@@ -134,7 +137,8 @@ pub fn observe(observed: ?u64, settle: bool) void {
     if (observed) |identity| if (desktop.windowIndex(identity)) |slot| if (desktop.windows()[slot].visible()) {
         desktop.windows()[slot].urgent = false;
     };
-    if (observed == last_observed_focus) return;
+    const recordable = if (observed) |identity| identity == unrecorded_focus and focusable(identity) else false;
+    if (observed == last_observed_focus and !recordable) return;
     const previous = last_observed_focus;
     // A request is focus that an application took for a window on a hidden workspace, as when a link opens in a browser there
     // or the user switches to that application. A new window that a rule placed there is not a request. Neither is focus
@@ -150,6 +154,7 @@ pub fn observe(observed: ?u64, settle: bool) void {
     if (requested and (!settle or scene.pending())) return;
     if (!requested and !desktop.isSuspended() and !scene.pending()) if (observed) |identity| if (onHiddenWorkspace(identity)) {
         last_observed_focus = observed;
+        unrecorded_focus = null;
         reclaim = true;
         return;
     };
@@ -157,9 +162,13 @@ pub fn observe(observed: ?u64, settle: bool) void {
         focus_lost = native.platform_monotonic();
     };
     last_observed_focus = observed;
+    unrecorded_focus = null;
     const identity = observed orelse return;
     // A window the manager does not manage, as one in native fullscreen, can have focus, but no workspace records it.
-    if (!focusable(identity)) return;
+    if (!focusable(identity)) {
+        unrecorded_focus = identity;
+        return;
+    }
     // Like Hyprland's `focus_on_activate`: follows the request to the window's workspace, or marks the window urgent and
     // asks for focus to return to the window that had it. routing.Activation of another application completes later, so the
     // next observation records the returned focus.
