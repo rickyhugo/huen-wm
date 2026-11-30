@@ -7,7 +7,7 @@ const size_t huen_test_window_layout[] = {
     sizeof(WMWindow), offsetof(WMWindow, identity), offsetof(WMWindow, pid), offsetof(WMWindow, frame),
     offsetof(WMWindow, motion), offsetof(WMWindow, minimized), offsetof(WMWindow, fullscreen), offsetof(WMWindow, focused),
     offsetof(WMWindow, stale), offsetof(WMWindow, onscreen), offsetof(WMWindow, title_complete), offsetof(WMWindow, hit_eligible),
-    offsetof(WMWindow, public_window_id), offsetof(WMWindow, bundle), offsetof(WMWindow, title), offsetof(WMWindow, process_token),
+    offsetof(WMWindow, dialog), offsetof(WMWindow, public_window_id), offsetof(WMWindow, bundle), offsetof(WMWindow, title), offsetof(WMWindow, process_token),
     offsetof(WMWindow, stack_order),
 };
 const size_t huen_test_window_layout_count = sizeof(huen_test_window_layout) / sizeof(huen_test_window_layout[0]);

@@ -2,7 +2,8 @@
 
 Rules run in array order when a window is discovered. Later matching rules
 replace only the actions they specify. A workspace-only rule does not undo an
-earlier floating action. Without a floating decision, a window starts tiled.
+earlier floating action. Without a floating decision, a dialog starts floating
+and any other window starts tiled. A floating dialog keeps its own frame.
 The first observed title is used, even if it is empty. Later title changes do
 not reapply rules, except for the `focus_on_activate` and border actions.
 
@@ -91,6 +92,26 @@ Minimized, native fullscreen, stale, and off-Space windows are not placed.
 A native fullscreen window also blocks placement on its display.
 Native recovery retains the original frame. If an application rejects the
 requested geometry, the existing floating fallback retains its accepted frame.
+
+A window is a dialog when any of these holds when it is discovered:
+
+- It is modal.
+- Its accessibility identifier is `open-panel`, `save-panel`, `nsopenpanel` or
+  `nssavepanel`, in any case.
+- It has a cancel button.
+- It has no close, fullscreen or zoom button, and it has a default button.
+- It has a close button, no fullscreen button, and no enabled zoom button.
+
+This catches file panels, alerts, settings windows and splash screens. A window
+with a fullscreen button, enabled or not, is not a dialog by the last test. A
+window with no buttons and no default button, such as a borderless terminal, is
+not a dialog. If the manager cannot read these attributes, the window is not a
+dialog. The classification is read once and does not change later. To tile a
+window the manager calls a dialog, add a rule with `floating = false`:
+
+```lua
+{ bundle = "com.example.Tool", title = { literal = "Inspector" }, floating = false },
+```
 
 Unknown fields, metatables, invalid types, and invalid ranges reject the entire
 configuration. The worker response remains bounded to 128 KiB. A configuration

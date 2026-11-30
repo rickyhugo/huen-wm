@@ -69,7 +69,8 @@ pub fn adopt(observed: []const native.WMWindow, recoveries: recovery.Recovered) 
         const joined = routing.placedWorkspace(desktop.displays()[displaySlot]) orelse routing.currentWorkspace(displaySlot);
         var window: Window = .{ .identity = observation.identity, .observation = observation, .display = display, .workspace = joined, .parking_frame = observation.frame, .floating_frame = observation.frame, .goal = observation.frame, .discovered_frame = observation.frame };
         const decision = desktop.ruleDecision(&observation);
-        window.floating = decision.floating orelse false;
+        // A rule's explicit decision wins over the native dialog classification.
+        window.floating = decision.floating orelse observation.dialog;
         if (decision.workspace) |workspace| window.workspace = workspace;
         if (window.floating and (decision.geometry != null or decision.centered)) {
             const destination = routing.resolve()[window.workspace] orelse display;
