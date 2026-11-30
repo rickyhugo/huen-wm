@@ -401,7 +401,6 @@ fn learnBounds(window: *Window, requested: Rect, accepted: Rect) bool {
 }
 
 fn parkWindow(window: *Window) PlacementOutcome {
-    if (window.escape == .exempt) return .applied;
     const outcome: PlacementOutcome = outcome: {
         var actual: Rect = undefined;
         if (!native.platform_read_frame(window.identity, &actual)) break :outcome .unreadable;
@@ -419,7 +418,7 @@ fn parkWindow(window: *Window) PlacementOutcome {
         // A frame that only touches the display is a parked strip that a Dock resize exposed.
         const horizontal = desktop.overlap(actual, area, .horizontal);
         const vertical = desktop.overlap(actual, area, .vertical);
-        if (window.parked and window.parked_at != null and horizontal > 3 and vertical > 3) {
+        if (window.escape != .exempt and window.parked and window.parked_at != null and horizontal > 3 and vertical > 3) {
             const now = native.platform_monotonic();
             if (now - topology_changed_at > 2) {
                 window.escape = switch (window.escape) {
@@ -466,7 +465,8 @@ pub fn reconcile() void {
             for (desktop.windows()) |*window| {
                 if (!window.eligible() or desktop.displayBlocked(window.display)) continue;
                 if (!window.visible()) {
-                    _ = parkWindow(window);
+                    // An exempt window parks only when its workspace hides, so the manager stops fighting its application between switches.
+                    if (window.escape != .exempt) _ = parkWindow(window);
                     continue;
                 }
                 const target = window.targetFrame();
