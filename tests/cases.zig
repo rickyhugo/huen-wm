@@ -4,6 +4,7 @@ pub const Case = struct { name: []const u8, restart: bool = false };
 
 pub const all = [_]Case{
     .{ .name = "two windows split the display at the configured gap" },
+    .{ .name = "two windows of one application that open on one frame split the display" },
     .{ .name = "an application that refuses less than 900 points gets a tile at least 900 wide" },
     .{ .name = "the neighbour of a window with a learned minimum gets the rest of the display" },
     .{ .name = "a lone window is centered at single_window_max_width" },
@@ -12,6 +13,7 @@ pub const all = [_]Case{
     .{ .name = "a tiled window whose application answers one frame read late keeps its tile" },
     .{ .name = "a window on a hidden workspace is not visible on screen" },
     .{ .name = "a hidden window returns to its tile when its workspace shows" },
+    .{ .name = "two windows of one application that open on one frame leave the screen with their workspace and take focus when it shows" },
     .{ .name = "quit restores every window to the frame it had before the manager started" },
     .{ .name = "after a crash with parked windows the next manager leaves no window at a corner", .restart = true },
     .{ .name = "after a crash quit restores the frames from before parking", .restart = true },
