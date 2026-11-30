@@ -1146,6 +1146,32 @@ void platform_drag_active(bool active) {
     lastScan = 0;
 }
 static void signalHandler(int signalNumber) { (void)signalNumber; interrupted = 1; }
+static int lockDescriptor = -1;
+// Nonzero while macOS waits for the answer to a quit request: logout, restart, shutdown, or a Quit Apple event.
+static double terminateDeadline = 0;
+// Both exits release the service here. After a quit request AppKit exits inside the reply, so nothing after
+// `[NSApp run]` runs.
+static void releaseService(NSTimer *timer) {
+    serviceActive = NO; [timer invalidate];
+    // The process exits next, so no frame write follows.
+    resumeEnhancedInterfaces(INFINITY);
+    huen_observe_stop();
+    close(serverSocket); unlink(socketPath.fileSystemRepresentation); close(lockDescriptor);
+}
+// Without a delegate AppKit exits at once and leaves windows parked at a display corner. A quit request starts the
+// same stop path as a signal. The timer answers it, at most 5 seconds later so a logout never waits long on the manager.
+// Cancelling would stop the logout. AppKit waits in NSModalPanelRunLoopMode, which is one of the common modes.
+@interface TerminationDelegate : NSObject <NSApplicationDelegate>
+@end
+@implementation TerminationDelegate
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    (void)sender;
+    if (terminateDeadline == 0) { terminateDeadline = CACurrentMediaTime() + 5; platform_quit(); }
+    return NSTerminateLater;
+}
+@end
+// NSApplication holds its delegate weakly.
+static TerminationDelegate *terminationDelegate;
 int platform_main(int argc, char **argv) {
     @autoreleasepool {
         configPath = [NSHomeDirectory() stringByAppendingPathComponent:@".config/huen-wm/config.lua"];
@@ -1264,7 +1290,7 @@ int platform_main(int argc, char **argv) {
             return 1;
         }
         NSString *lockPath = [socketPath stringByAppendingString:@".lock"];
-        int lockDescriptor = open(lockPath.fileSystemRepresentation, O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
+        lockDescriptor = open(lockPath.fileSystemRepresentation, O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
         if (lockDescriptor < 0 || flock(lockDescriptor, LOCK_EX | LOCK_NB) != 0) { if (lockDescriptor >= 0) close(lockDescriptor); fputs("huen-wm already running or lock unavailable\n", stderr); return 1; }
         if (!AXIsProcessTrusted()) { fputs("Accessibility permission required. Grant it to the signed Huen WM app in System Settings, then start explicitly. No permission was requested.\n", stderr); close(lockDescriptor); return 1; }
         [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -1425,12 +1451,15 @@ int platform_main(int argc, char **argv) {
                 }
                 close(client);
             }
-            if (stopping && wm_shutdown()) { [NSApp stop:nil]; NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0]; [NSApp postEvent:wake atStart:NO]; }
+            BOOL stopped = stopping && wm_shutdown();
+            if (terminateDeadline != 0 && (stopped || CACurrentMediaTime() >= terminateDeadline)) {
+                if (!stopped) platform_error("Quit deadline passed before shutdown finished; the parking journal recovers parked windows at the next start");
+                releaseService(timerValue);
+                [NSApp replyToApplicationShouldTerminate:YES];
+            } else if (stopped) { [NSApp stop:nil]; NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0]; [NSApp postEvent:wake atStart:NO]; }
         }];
-        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes]; serviceActive = YES; [NSApp run]; serviceActive = NO; [timer invalidate];
-        // Shutdown has restored the windows, so no frame write follows.
-        resumeEnhancedInterfaces(INFINITY);
-        huen_observe_stop();
-        close(serverSocket); unlink(socketPath.fileSystemRepresentation); close(lockDescriptor); return 0;
+        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+        terminationDelegate = [TerminationDelegate new]; NSApp.delegate = terminationDelegate;
+        serviceActive = YES; [NSApp run]; releaseService(timer); return 0;
     }
 }

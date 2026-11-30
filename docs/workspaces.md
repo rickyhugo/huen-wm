@@ -20,6 +20,6 @@ With Screen Recording permission, a nonactivating display snapshot covers a work
 
 ## Recovery
 
-`restore`, also named `recover`, attempts to restore geometry recorded during this live session and suspends tiling until restart. An incomplete restore returns an error with an `outstanding` count. Unminimize affected windows or leave native fullscreen, then retry `restore`. `stop`, `quit`, SIGINT, and SIGTERM attempt restoration before exiting and log outstanding failures.
+`restore`, also named `recover`, attempts to restore geometry recorded during this live session and suspends tiling until restart. An incomplete restore returns an error with an `outstanding` count. Unminimize affected windows or leave native fullscreen, then retry `restore`. `stop`, `quit`, SIGINT, SIGTERM, and a quit request from macOS at logout, restart, or shutdown attempt restoration before exiting and log outstanding failures.
 
 `restore` returns windows retained by the current process. After SIGKILL or a crash, the next start returns parked windows of still-running applications to their pre-parking frames from a parking journal. It does not recover workspace membership. Applications that a reboot ends cannot be recovered. Do not rely on this build for unattended workspace parking. See [runtime details](runtime.md).
