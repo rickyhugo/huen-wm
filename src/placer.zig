@@ -420,7 +420,9 @@ fn parkWindow(window: *Window) PlacementOutcome {
         const vertical = desktop.overlap(actual, area, .vertical);
         if (window.escape != .exempt and window.parked and window.parked_at != null and horizontal > 3 and vertical > 3) {
             const now = native.platform_monotonic();
-            if (now - topology_changed_at > 2) {
+            // An application restores its saved frame while it launches, which is not an escape.
+            const launching = !window.established and now - window.discovered < launch_grace;
+            if (now - topology_changed_at > 2 and !launching) {
                 window.escape = switch (window.escape) {
                     .escaped => |at| if (now - at <= 300) .exempt else .{ .escaped = now },
                     else => .{ .escaped = now },
