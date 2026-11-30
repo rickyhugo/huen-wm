@@ -14,6 +14,7 @@ static NSDictionary *AXFrame(NSRect frame, CGFloat referenceHeight) {
 @property(nonatomic, copy) NSString *reportPath;
 @property(nonatomic) BOOL ready;
 @property(nonatomic) BOOL spread;
+@property(nonatomic) BOOL stacked;
 @property(nonatomic) NSUInteger windowCount;
 @property(nonatomic, copy) NSString *identifierMode;
 @property(nonatomic, strong) id mouseMonitor;
@@ -45,7 +46,7 @@ static NSDictionary *AXFrame(NSRect frame, CGFloat referenceHeight) {
     NSMutableArray<NSWindow *> *windows = [[NSMutableArray alloc] initWithCapacity:self.windowCount];
     for (NSUInteger windowIndex = 0; windowIndex < self.windowCount; windowIndex += 1) {
         NSWindow *window = [[NSWindow alloc]
-            initWithContentRect:NSMakeRect(100 + windowIndex * 90, 180 + windowIndex * 60, 520, 340)
+            initWithContentRect:self.stacked ? NSMakeRect(100, 180, 520, 340) : NSMakeRect(100 + windowIndex * 90, 180 + windowIndex * 60, 520, 340)
                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                 NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
                         backing:NSBackingStoreBuffered
@@ -202,10 +203,15 @@ int main(void) {
         NSUInteger windowCount = 0;
         NSString *identifierMode = nil;
         BOOL spread = NO;
+        BOOL stacked = NO;
         NSArray<NSString *> *arguments = [NSProcessInfo processInfo].arguments;
         for (NSUInteger argumentIndex = 1; argumentIndex < arguments.count; argumentIndex += 1) {
             if ([arguments[argumentIndex] isEqualToString:@"--spread"]) {
                 spread = YES;
+                continue;
+            }
+            if ([arguments[argumentIndex] isEqualToString:@"--stacked"]) {
+                stacked = YES;
                 continue;
             }
             if ([arguments[argumentIndex] isEqualToString:@"--windows"]) {
@@ -246,6 +252,7 @@ int main(void) {
         HuenFixtureDelegate *delegate = [[HuenFixtureDelegate alloc] init];
         delegate.reportPath = reportPath;
         delegate.spread = spread;
+        delegate.stacked = stacked;
         delegate.windowCount = windowCount ?: 3;
         delegate.identifierMode = identifierMode ?: @"none";
         application.delegate = delegate;

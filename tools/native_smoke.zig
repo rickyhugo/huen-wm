@@ -12,7 +12,7 @@ const usage =
     \\usage: native-smoke [-h] [--app APP] [--fixture FIXTURE] --output OUTPUT
     \\                    [--timeout TIMEOUT] [--scenes] [--workflow] [--owner]
     \\                    [--monitors] [--global] [--monitor-moves]
-    \\                    [--global-restart]
+    \\                    [--global-restart] [--stacked]
     \\
 ;
 const help =
@@ -37,11 +37,13 @@ const help =
     \\                      instead
     \\  --global-restart    Check that a moved workspace returns to its home after a
     \\                      restart
+    \\  --stacked           Check that windows of one application on one frame
+    \\                      tile, park, and take focus instead
     \\
 ;
-const exclusive_names = "--workflow, --owner, --monitors, --global, --monitor-moves, and --global-restart";
+const exclusive_names = "--workflow, --owner, --monitors, --global, --monitor-moves, --global-restart, and --stacked";
 
-const Flag = enum { help, app, fixture, output, timeout, scenes, workflow, owner, monitors, global, monitor_moves, global_restart };
+const Flag = enum { help, app, fixture, output, timeout, scenes, workflow, owner, monitors, global, monitor_moves, global_restart, stacked };
 const flag_names = [_]struct { []const u8, Flag }{
     .{ "--help", .help },
     .{ "--app", .app },
@@ -55,6 +57,7 @@ const flag_names = [_]struct { []const u8, Flag }{
     .{ "--global", .global },
     .{ "--monitor-moves", .monitor_moves },
     .{ "--global-restart", .global_restart },
+    .{ "--stacked", .stacked },
 };
 
 const Usage = error{Usage};
@@ -132,13 +135,14 @@ fn parse(arguments: []const [:0]const u8) Usage!?driver.Options {
             .global => options.global = true,
             .monitor_moves => options.monitor_moves = true,
             .global_restart => options.global_restart = true,
+            .stacked => options.stacked = true,
         }
     }
     options.output = output orelse return reject("the following arguments are required: --output", .{});
     if (unrecognized.items.len > 0) return reject("unrecognized arguments: {s}", .{std.mem.join(system.allocator, " ", unrecognized.items) catch ""});
     if (options.timeout <= 0) return reject("--timeout must be positive", .{});
     const chosen = @as(u8, @intFromBool(options.workflow)) + @intFromBool(options.owner) + @intFromBool(options.monitors) +
-        @intFromBool(options.global) + @intFromBool(options.monitor_moves) + @intFromBool(options.global_restart);
+        @intFromBool(options.global) + @intFromBool(options.monitor_moves) + @intFromBool(options.global_restart) + @intFromBool(options.stacked);
     if (chosen > 1) return reject(exclusive_names ++ " are exclusive", .{});
     if (options.scenes and chosen > 0) return reject(exclusive_names ++ " use instant switches and exclude --scenes", .{});
     return options;
@@ -160,7 +164,7 @@ pub fn main(initial: std.process.Init) u8 {
         system.printError("{s}: {s}\n", .{ program, system.describe(err) });
         return 1;
     };
-    const exercised: system.Error!void = if (options.workflow) single.exerciseWorkflow(&smoke) else if (options.owner) modes.exerciseOwner(&smoke) else if (options.monitors) modes.exerciseMonitors(&smoke) else if (options.global) modes.exerciseGlobal(&smoke) else if (options.monitor_moves) modes.exerciseMonitorMoves(&smoke) else if (options.global_restart) modes.exerciseGlobalRestart(&smoke) else single.exercise(&smoke);
+    const exercised: system.Error!void = if (options.workflow) single.exerciseWorkflow(&smoke) else if (options.owner) modes.exerciseOwner(&smoke) else if (options.monitors) modes.exerciseMonitors(&smoke) else if (options.global) modes.exerciseGlobal(&smoke) else if (options.monitor_moves) modes.exerciseMonitorMoves(&smoke) else if (options.global_restart) modes.exerciseGlobalRestart(&smoke) else if (options.stacked) single.exerciseStacked(&smoke) else single.exercise(&smoke);
     exercised catch |err| switch (err) {
         error.Skipped => {
             smoke.record("skipped", values.string(system.describe(err))) catch {};

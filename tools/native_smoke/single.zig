@@ -333,6 +333,26 @@ pub fn exerciseWorkflow(smoke: *Smoke) Error!void {
     try smoke.record("passed", .{ .bool = true });
 }
 
+/// Three windows of one application that open on one frame, as Chrome opens a new window on the last one's frame (S1).
+pub fn exerciseStacked(smoke: *Smoke) Error!void {
+    try smoke.preflight();
+    try smoke.launchFixture(&.{ "--windows", "3", "--stacked" });
+    const original_frames = try values.frames(try smoke.fixtureReady(null));
+    try smoke.workflowConfig();
+    try smoke.startManager();
+    const managed = try smoke.wait("fixture-only management on one display", .windows, driver.FixtureOnly{ .single_display = true }, true);
+    smoke.display = try values.get((try values.items(managed))[0], "display");
+    try smoke.learnIdentities(managed);
+    const everyone = smoke.everyone();
+    const tiled = try smoke.wait("windows that opened on one frame tile apart", .fixture, OneDisplayTiling{}, true);
+    smoke.screen = try OneDisplayTiling.screen(tiled) orelse unreachable;
+    _ = try switchTo(smoke, "workspace 2 parks every window", "2", 2, &.{}, null);
+    _ = try switchTo(smoke, "workspace 1 shows every window", "1", 1, everyone, null);
+    _ = try smoke.keyed("workspace 1 gives a fixture window keyboard focus", everyone);
+    try smoke.restored(original_frames);
+    try smoke.record("passed", .{ .bool = true });
+}
+
 const OneDisplayTiling = struct {
     pub fn holds(_: OneDisplayTiling, _: *Smoke, report: Value) Error!bool {
         return try Smoke.tiled(report, workflow_gap) and try screen(report) != null;

@@ -24,6 +24,7 @@ pub const Options = struct {
     global: bool = false,
     monitor_moves: bool = false,
     global_restart: bool = false,
+    stacked: bool = false,
 };
 
 /// What a bounded wait reads on each attempt.

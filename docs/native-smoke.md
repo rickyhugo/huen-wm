@@ -78,6 +78,21 @@ The run checks these behaviors in order:
 
 The workflow run does not check selectors on a second display, `workspace_monitors`, `send-to-workspace`, `cycle` kind filters, master layout, or tiled `resize-by`.
 
+## Check windows that open on one frame
+
+Add `--stacked` to replace the default checks with three fixture windows that open on one frame, as Chrome opens a new window on the frame of the last one.
+It uses the workflow configuration and checks that the windows tile apart, that `workspace 2` parks every one, and that `workspace 1` shows every one and gives one of them keyboard focus.
+It excludes the other modes and `--scenes`.
+
+```sh
+mise run native-smoke \
+    --app "$HOME/Applications/Huen WM.app" \
+    --output "$PWD/native-stacked-result" \
+    --stacked
+```
+
+The fixture takes `--stacked` to open every window at one frame.
+
 ## Check two-display owner routing and monitor focus
 
 `--owner`, `--monitors`, `--global`, and `--monitor-moves` replace the default checks. They need at least two displays, with at least one built-in and one external display.
