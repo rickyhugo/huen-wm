@@ -414,11 +414,14 @@ static void scanWindows(pid_t onlyProcess) {
                         observation.public_window_id = [visibleWindow[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];
                     }
                 }
-                BOOL unique = frames.count == windows.count && matchingAX == 1;
+                BOOL readable = frames.count == windows.count;
+                BOOL unique = readable && matchingAX == 1;
                 BOOL assumedVisible = unique && matchingCG == 0 && CACurrentMediaTime() < record.assumedVisibleDeadline;
-                observation.onscreen = unique && (matchingCG == 1 || assumedVisible);
+                // An application such as Chrome opens a new window at the frame of the last one. WindowServer cannot tell
+                // windows at one frame apart, so they are on screen when it lists as many there as AX does, without a public ID.
+                observation.onscreen = readable && (matchingCG == matchingAX || assumedVisible);
                 observation.stack_order = matchedOrder == NSNotFound ? UINT32_MAX : (uint32_t)matchedOrder;
-                if (!observation.onscreen) observation.public_window_id = 0;
+                if (!observation.onscreen || !unique) observation.public_window_id = 0;
                 observation.hit_eligible = platform_input_rect_unobscured(observation.public_window_id, frame);
                 observation.minimized = [attribute(element, kAXMinimizedAttribute) boolValue];
                 observation.fullscreen = [attribute(element, CFSTR("AXFullScreen")) boolValue];
@@ -572,7 +575,7 @@ bool platform_frame(uint64_t identity, WMRect frame, double duration, WMFrameInt
             record.animationDuration = 0;
             BOOL applied = near || writeFrame(record, frame, YES);
             // A command does not scan again after its own writes, so a window it has just placed keeps its last observation.
-            // Windows of one application parked on the same corner are observed as not on screen, because their frames are equal.
+            // Windows of one application parked on the same corner can be observed as not on screen, because their frames are equal.
             // Mark a placed window as on screen, or it would be ineligible for focus and layout until the next scan.
             if (applied && intent == WMFrameIntentVerifiedPlacement) { WMWindow observation = record.observation; observation.onscreen = true; record.observation = observation; }
             return applied;
