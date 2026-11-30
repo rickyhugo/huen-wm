@@ -17,6 +17,7 @@ pub const all = [_]Case{
     .{ .name = "a parking journal of a process with the same pid and another launch date moves no window", .restart = true },
     .{ .name = "a window that moves itself back on screen twice within 300 seconds is no longer parked" },
     .{ .name = "a window that moves itself back on screen 301 seconds apart stays parked" },
+    .{ .name = "a window that its application moves back on screen twice while it launches stays parked" },
     .{ .name = "a parked floating window whose application raised its minimum shows at the size it accepts" },
     .{ .name = "switching to the workspace of a window that raised its minimum succeeds" },
     .{ .name = "the manager writes no frame during quiet ticks after showing a window that raised its minimum" },
