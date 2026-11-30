@@ -163,15 +163,56 @@ static id attribute(AXUIElementRef element, CFStringRef name) {
     return CFBridgingRelease(result);
 }
 
-static BOOL readFrame(AXUIElementRef element, WMRect *frame) {
-    id position = attribute(element, kAXPositionAttribute);
+typedef NS_ENUM(NSUInteger, WMWindowAttribute) { WMWindowPosition, WMWindowSize, WMWindowSubrole, WMWindowMinimized, WMWindowFullScreen, WMWindowTitle, WMWindowAttributeTotal };
+static const CFStringRef windowAttributeNames[WMWindowAttributeTotal] = {
+    [WMWindowPosition] = kAXPositionAttribute, [WMWindowSize] = kAXSizeAttribute, [WMWindowSubrole] = kAXSubroleAttribute,
+    [WMWindowMinimized] = kAXMinimizedAttribute, [WMWindowFullScreen] = CFSTR("AXFullScreen"), [WMWindowTitle] = kAXTitleAttribute,
+};
+typedef NS_ENUM(NSInteger, WMAttributeSource) { WMAttributesMissing, WMAttributesBatch, WMAttributesSingle };
+// A window whose application rejects the batch call is read one attribute at a time.
+typedef struct { AXUIElementRef element; WMAttributeSource source; NSArray *values; } WindowAttributeValues;
+
+static WindowAttributeValues readWindowAttributes(AXUIElementRef element) {
+    static CFArrayRef names;
+    if (!names) names = CFArrayCreate(NULL, (const void **)windowAttributeNames, WMWindowAttributeTotal, &kCFTypeArrayCallBacks);
+    CFArrayRef values = NULL;
+    AXError error = AXUIElementCopyMultipleAttributeValues(element, names, 0, &values);
+    NSArray *batch = CFBridgingRelease(values);
+    if (error == kAXErrorCannotComplete) readTimedOut = YES;
+    if (error == kAXErrorInvalidUIElement) readInvalidElement = YES;
+    if (error == kAXErrorCannotComplete || error == kAXErrorInvalidUIElement) return (WindowAttributeValues){element, WMAttributesMissing, nil};
+    if (error != kAXErrorSuccess || ![batch isKindOfClass:NSArray.class] || batch.count != WMWindowAttributeTotal) return (WindowAttributeValues){element, WMAttributesSingle, nil};
+    return (WindowAttributeValues){element, WMAttributesBatch, batch};
+}
+
+static id windowAttribute(const WindowAttributeValues *attributes, WMWindowAttribute name) {
+    if (attributes->source == WMAttributesSingle) return attribute(attributes->element, windowAttributeNames[name]);
+    if (attributes->source == WMAttributesMissing) return nil;
+    id value = attributes->values[name];
+    if (value == NSNull.null) return nil;
+    AXValueRef entry = (__bridge AXValueRef)value;
+    if (CFGetTypeID(entry) != AXValueGetTypeID() || AXValueGetType(entry) != kAXValueAXErrorType) return value;
+    AXError error = kAXErrorFailure;
+    AXValueGetValue(entry, kAXValueAXErrorType, &error);
+    if (error == kAXErrorCannotComplete) readTimedOut = YES;
+    if (error == kAXErrorInvalidUIElement) readInvalidElement = YES;
+    return nil;
+}
+
+static BOOL windowFrame(const WindowAttributeValues *attributes, WMRect *frame) {
+    id position = windowAttribute(attributes, WMWindowPosition);
     if (!position || CFGetTypeID((__bridge CFTypeRef)position) != AXValueGetTypeID()) return NO;
-    id size = attribute(element, kAXSizeAttribute);
+    id size = windowAttribute(attributes, WMWindowSize);
     CGPoint origin; CGSize extent;
     if (!size || CFGetTypeID((__bridge CFTypeRef)size) != AXValueGetTypeID()) return NO;
     if (!AXValueGetValue((__bridge AXValueRef)position, kAXValueCGPointType, &origin) || !AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &extent)) return NO;
     *frame = (WMRect){origin.x, origin.y, extent.width, extent.height};
     return YES;
+}
+
+static BOOL readFrame(AXUIElementRef element, WMRect *frame) {
+    WindowAttributeValues single = {element, WMAttributesSingle, nil};
+    return windowFrame(&single, frame);
 }
 
 static BOOL canMove(WindowRecord *record) {
@@ -349,12 +390,14 @@ static void scanWindows(pid_t onlyProcess) {
         NSArray *windows = CFBridgingRelease(windowValues);
         NSMutableDictionary<NSValue *, NSValue *> *frames = [NSMutableDictionary dictionary];
         NSUInteger invalidCount = 0;
-        for (id object in windows) {
-            AXUIElementRef element = (__bridge AXUIElementRef)object;
+        WindowAttributeValues reads[MAX(windows.count, 1)];
+        for (NSUInteger index = 0; index < windows.count; index++) {
+            AXUIElementRef element = (__bridge AXUIElementRef)windows[index];
             AXUIElementSetMessagingTimeout(element, 0.08);
             WMRect frame;
             readInvalidElement = NO;
-            if (readFrame(element, &frame)) frames[[NSValue valueWithPointer:element]] = [NSValue valueWithBytes:&frame objCType:@encode(WMRect)];
+            reads[index] = readWindowAttributes(element);
+            if (windowFrame(&reads[index], &frame)) frames[[NSValue valueWithPointer:element]] = [NSValue valueWithBytes:&frame objCType:@encode(WMRect)];
             else if (readInvalidElement) invalidCount++;
             if (readTimedOut) break;
         }
@@ -370,13 +413,13 @@ static void scanWindows(pid_t onlyProcess) {
         }
         id focused = readTimedOut ? nil : attribute(appElement, kAXFocusedWindowAttribute);
         NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
-        for (id object in windows) {
+        for (NSUInteger index = 0; index < windows.count; index++) {
             if (readTimedOut) break;
-            AXUIElementRef element = (__bridge AXUIElementRef)object;
+            AXUIElementRef element = (__bridge AXUIElementRef)windows[index];
             WindowRecord *record = nil;
             for (WindowRecord *candidate in records) if (candidate.observation.pid == application.processIdentifier && CFEqual(candidate.element, element)) { record = candidate; break; }
             if (record) { record.liveness = WMRecordAlive; record.invalidSince = 0; }
-            NSString *subrole = attribute(element, kAXSubroleAttribute);
+            NSString *subrole = windowAttribute(&reads[index], WMWindowSubrole);
             BOOL standard = [subrole isEqualToString:(__bridge NSString *)kAXStandardWindowSubrole];
             NSValue *cachedFrame = frames[[NSValue valueWithPointer:element]];
             if (record && (!subrole || (standard && !cachedFrame))) { [seen addObject:@(record.observation.identity)]; WMWindow observation = record.observation; observation.stale = true; record.observation = observation; continue; }
@@ -409,12 +452,12 @@ static void scanWindows(pid_t onlyProcess) {
             observation.public_window_id = stackOrder ? record.windowID : 0;
             observation.stack_order = stackOrder ? stackOrder.unsignedIntValue : UINT32_MAX;
             observation.hit_eligible = platform_input_rect_unobscured(observation.public_window_id, frame);
-            observation.minimized = [attribute(element, kAXMinimizedAttribute) boolValue];
-            observation.fullscreen = [attribute(element, CFSTR("AXFullScreen")) boolValue];
+            observation.minimized = [windowAttribute(&reads[index], WMWindowMinimized) boolValue];
+            observation.fullscreen = [windowAttribute(&reads[index], WMWindowFullScreen) boolValue];
             observation.focused = application.active && focused && CFEqual((__bridge CFTypeRef)focused, element);
             copyUTF8(observation.bundle, sizeof(observation.bundle), application.bundleIdentifier);
             observation.process_token = application.launchDate ? application.launchDate.timeIntervalSinceReferenceDate : 0;
-            NSString *title = attribute(element, kAXTitleAttribute);
+            NSString *title = windowAttribute(&reads[index], WMWindowTitle);
             observation.title_complete = copyUTF8(observation.title, sizeof(observation.title), [title isKindOfClass:NSString.class] ? title : @"");
             record.observation = observation;
             [seen addObject:@(observation.identity)];
