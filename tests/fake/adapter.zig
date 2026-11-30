@@ -73,7 +73,9 @@ export fn platform_refresh_windows(output: [*]abi.Window, capacity: usize) usize
 
 export fn platform_read_frame(identity: u64, frame: *abi.Rect) bool {
     if (world.record(identity) == null) return false;
-    frame.* = (world.window(identity) orelse return false).frame;
+    const truth = world.window(identity) orelse return false;
+    if (!world.answer(truth.pid)) return false;
+    frame.* = truth.frame;
     return true;
 }
 
@@ -83,6 +85,7 @@ export fn platform_frame(identity: u64, frame: abi.Rect, _: f64, intent: abi.Fra
     const entry = world.record(identity) orelse return false;
     if (entry.observation.stale or entry.observation.minimized or entry.observation.fullscreen) return false;
     const truth = world.window(identity) orelse return false;
+    if (!world.answer(truth.pid)) return false;
     const near = model.framesNear(truth.frame, frame, if (intent == .verified_placement) 0 else 2);
     if (!near) entry.changed = true;
     const applied = near or world.writeFrame(identity, frame);
@@ -118,6 +121,7 @@ export fn platform_settle_budget_begin() void {}
 export fn platform_focus(identity: u64) bool {
     const entry = world.record(identity) orelse return false;
     if (entry.observation.minimized or entry.observation.stale or world.window(identity) == null) return false;
+    if (!world.answer(entry.observation.pid)) return false;
     world.focused = identity;
     world.raise(identity);
     return true;

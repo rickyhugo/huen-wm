@@ -206,6 +206,17 @@ pub const Manager = struct {
         self.world.terminate(pid);
     }
 
+    /// The application stops answering Accessibility after `requests` more frame reads, frame writes and focus requests,
+    /// as one does while it waits on WindowServer. The next scan then marks its windows stale.
+    pub fn stallApp(self: *Manager, pid: i32, requests: usize) void {
+        self.world.app(pid).?.answers = requests;
+    }
+
+    /// The application answers Accessibility again.
+    pub fn resumeApp(self: *Manager, pid: i32) void {
+        self.world.app(pid).?.answers = null;
+    }
+
     /// The user clicks a window: its application activates and raises it.
     pub fn userFocus(self: *Manager, identity: u64) void {
         self.world.focused = identity;
