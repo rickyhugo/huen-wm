@@ -16,6 +16,7 @@ pub const Window = extern struct {
     onscreen: bool,
     title_complete: bool,
     hit_eligible: bool,
+    dialog: bool,
     public_window_id: u32,
     bundle: [256]u8,
     title: [512]u8,

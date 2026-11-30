@@ -236,12 +236,20 @@ static id attribute(AXUIElementRef element, CFStringRef name) {
     return CFBridgingRelease(result);
 }
 
-// A frame read asks for the first two attributes, a frame write for the first four, and a scan for all of them.
-typedef NS_ENUM(NSUInteger, WMWindowAttribute) { WMWindowPosition, WMWindowSize, WMWindowMinimized, WMWindowFullScreen, WMWindowSubrole, WMWindowTitle, WMWindowAttributeTotal };
-static const NSUInteger frameAttributeCount = WMWindowSize + 1, movableAttributeCount = WMWindowFullScreen + 1;
+// A frame read asks for the first two attributes, a frame write for the first four, and a scan for the first six. Only a
+// new window reads them all, to tell whether it is a dialog.
+typedef NS_ENUM(NSUInteger, WMWindowAttribute) {
+    WMWindowPosition, WMWindowSize, WMWindowMinimized, WMWindowFullScreen, WMWindowSubrole, WMWindowTitle,
+    WMWindowModal, WMWindowIdentifier, WMWindowCloseButton, WMWindowFullScreenButton, WMWindowZoomButton, WMWindowCancelButton, WMWindowDefaultButton,
+    WMWindowAttributeTotal
+};
+static const NSUInteger frameAttributeCount = WMWindowSize + 1, movableAttributeCount = WMWindowFullScreen + 1, scanAttributeCount = WMWindowTitle + 1;
 static const CFStringRef windowAttributeNames[WMWindowAttributeTotal] = {
     [WMWindowPosition] = kAXPositionAttribute, [WMWindowSize] = kAXSizeAttribute, [WMWindowSubrole] = kAXSubroleAttribute,
     [WMWindowMinimized] = kAXMinimizedAttribute, [WMWindowFullScreen] = CFSTR("AXFullScreen"), [WMWindowTitle] = kAXTitleAttribute,
+    [WMWindowModal] = kAXModalAttribute, [WMWindowIdentifier] = kAXIdentifierAttribute, [WMWindowCloseButton] = kAXCloseButtonAttribute,
+    [WMWindowFullScreenButton] = kAXFullScreenButtonAttribute, [WMWindowZoomButton] = kAXZoomButtonAttribute,
+    [WMWindowCancelButton] = kAXCancelButtonAttribute, [WMWindowDefaultButton] = kAXDefaultButtonAttribute,
 };
 typedef NS_ENUM(NSInteger, WMAttributeSource) { WMAttributesMissing, WMAttributesBatch, WMAttributesSingle };
 // A window whose application rejects the batch call is read one attribute at a time.
@@ -282,6 +290,36 @@ static BOOL windowFrame(const WindowAttributeValues *attributes, WMRect *frame) 
     if (!AXValueGetValue((__bridge AXValueRef)position, kAXValueCGPointType, &origin) || !AXValueGetValue((__bridge AXValueRef)size, kAXValueCGSizeType, &extent)) return NO;
     *frame = (WMRect){origin.x, origin.y, extent.width, extent.height};
     return YES;
+}
+
+// What tells a dialog, settings window, panel or splash screen from a window that tiles.
+typedef struct { BOOL modal, filePanel, cancelButton, defaultButton, closeButton, fullScreenButton, zoomButton; } DialogEvidence;
+// `zoomEnabled` reads the zoom button's state, which costs a round trip, so the rule calls it only when the answer depends on it.
+// A window that can go full screen, even when that is blocked for now, is a primary window.
+static BOOL isDialog(DialogEvidence evidence, BOOL (^zoomEnabled)(void)) {
+    if (evidence.modal || evidence.filePanel || evidence.cancelButton) return YES;
+    if (!evidence.closeButton && !evidence.fullScreenButton && !evidence.zoomButton) return evidence.defaultButton;
+    return evidence.closeButton && !evidence.fullScreenButton && !(evidence.zoomButton && zoomEnabled());
+}
+
+// Read once, when a window is first seen. A failed or timed-out read leaves the window a tiling candidate.
+static BOOL readDialog(AXUIElementRef element) {
+    WindowAttributeValues attributes = readWindowAttributes(element, WMWindowAttributeTotal);
+    if (attributes.source != WMAttributesBatch) return NO;
+    NSString *identifier = windowAttribute(&attributes, WMWindowIdentifier);
+    id zoomButton = windowAttribute(&attributes, WMWindowZoomButton);
+    DialogEvidence evidence = {
+        .modal = [windowAttribute(&attributes, WMWindowModal) boolValue],
+        .filePanel = [identifier isKindOfClass:NSString.class] && [@[@"open-panel", @"save-panel", @"nsopenpanel", @"nssavepanel"] containsObject:identifier.lowercaseString],
+        .cancelButton = windowAttribute(&attributes, WMWindowCancelButton) != nil, .defaultButton = windowAttribute(&attributes, WMWindowDefaultButton) != nil,
+        .closeButton = windowAttribute(&attributes, WMWindowCloseButton) != nil, .fullScreenButton = windowAttribute(&attributes, WMWindowFullScreenButton) != nil,
+        .zoomButton = zoomButton != nil,
+    };
+    return isDialog(evidence, ^BOOL {
+        if (CFGetTypeID((__bridge CFTypeRef)zoomButton) != AXUIElementGetTypeID()) return NO;
+        AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)zoomButton, 0.08);
+        return [attribute((__bridge AXUIElementRef)zoomButton, kAXEnabledAttribute) boolValue];
+    });
 }
 
 static BOOL readFrame(AXUIElementRef element, WMRect *frame) {
@@ -483,7 +521,7 @@ static void scanWindows(pid_t onlyProcess) {
             AXUIElementSetMessagingTimeout(element, 0.08);
             WMRect frame;
             readInvalidElement = NO;
-            reads[index] = readWindowAttributes(element, WMWindowAttributeTotal);
+            reads[index] = readWindowAttributes(element, scanAttributeCount);
             if (windowFrame(&reads[index], &frame)) frames[[NSValue valueWithPointer:element]] = [NSValue valueWithBytes:&frame objCType:@encode(WMRect)];
             else if (readInvalidElement) invalidCount++;
             if (readTimedOut) break;
@@ -527,7 +565,7 @@ static void scanWindows(pid_t onlyProcess) {
                 BOOL revealing = revealApplication && revealApplication.processIdentifier == application.processIdentifier;
                 // WindowServer does not list a hidden application's window, so that window stays assumed until it is shown.
                 if (initialScanComplete && (!application.hidden || revealing)) record.assumedVisibleDeadline = (revealing ? revealDeadline : CACurrentMediaTime()) + 0.5;
-                WMWindow initial = {0}; initial.identity = nextIdentity++; initial.pid = application.processIdentifier; record.observation = initial;
+                WMWindow initial = {0}; initial.identity = nextIdentity++; initial.pid = application.processIdentifier; initial.dialog = readDialog(element); record.observation = initial;
                 [records addObject:record];
                 observer = [observers[process] pointerValue];
                 if (observer) for (NSString *name in @[(__bridge NSString *)kAXUIElementDestroyedNotification, (__bridge NSString *)kAXMovedNotification, (__bridge NSString *)kAXResizedNotification, (__bridge NSString *)kAXWindowMiniaturizedNotification, (__bridge NSString *)kAXWindowDeminiaturizedNotification]) AXObserverAddNotification(observer, element, (__bridge CFStringRef)name, (void *)(uintptr_t)initial.identity);

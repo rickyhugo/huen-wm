@@ -3,7 +3,7 @@ const suite = @import("../manager.zig");
 const abi = @import("../fake/abi.zig");
 const Manager = suite.Manager;
 
-extern const huen_test_window_layout: [17]usize;
+extern const huen_test_window_layout: [18]usize;
 extern const huen_test_window_layout_count: usize;
 extern const huen_test_struct_sizes: [5]usize;
 
