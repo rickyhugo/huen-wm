@@ -158,6 +158,8 @@ pub fn observe(observed: ?u64, settle: bool) void {
     };
     last_observed_focus = observed;
     const identity = observed orelse return;
+    // A window the manager does not manage, as one in native fullscreen, can have focus, but no workspace records it.
+    if (!focusable(identity)) return;
     // Like Hyprland's `focus_on_activate`: follows the request to the window's workspace, or marks the window urgent and
     // asks for focus to return to the window that had it. routing.Activation of another application completes later, so the
     // next observation records the returned focus.

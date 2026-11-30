@@ -16,6 +16,9 @@ pub const Window = struct {
     /// The AXIdentifier that session continuity matches across restarts.
     key: []const u8,
     minimized: bool = false,
+    /// In native fullscreen, on a Space of its own. `windowed` is the frame it returns to.
+    fullscreen: bool = false,
+    windowed: ?Rect = null,
     stacking: u64 = 0,
     /// The application clamps a smaller written size up to this one.
     minimum: ?Size = null,
@@ -186,7 +189,7 @@ pub const World = struct {
         observation.frame = truth.frame;
         observation.stale = false;
         observation.minimized = truth.minimized;
-        observation.fullscreen = false;
+        observation.fullscreen = truth.fullscreen;
         observation.onscreen = matching == 1 and !truth.minimized and self.listed(truth.frame);
         observation.public_window_id = if (observation.onscreen) @truncate(truth.identity) else 0;
         observation.hit_eligible = observation.public_window_id != 0;

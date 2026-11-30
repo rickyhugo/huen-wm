@@ -213,6 +213,25 @@ pub const Manager = struct {
         self.world.scan_needed = true;
     }
 
+    /// The user clicks the green button: macOS moves the window to a Space of its own, where it fills the display and
+    /// has keyboard focus.
+    pub fn enterNativeFullscreen(self: *Manager, identity: u64) void {
+        const target = self.world.window(identity) orelse @panic("no such window");
+        target.windowed = target.frame;
+        target.fullscreen = true;
+        target.frame = self.world.displays.items[0].full_bounds;
+        self.userFocus(identity);
+    }
+
+    /// The user leaves native fullscreen: macOS returns the window to its frame on the desktop, and it keeps keyboard focus.
+    pub fn exitNativeFullscreen(self: *Manager, identity: u64) void {
+        const target = self.world.window(identity) orelse @panic("no such window");
+        target.fullscreen = false;
+        target.frame = target.windowed orelse target.frame;
+        target.windowed = null;
+        self.world.scan_needed = true;
+    }
+
     /// Moves the clock without a timer firing.
     pub fn advance(self: *Manager, seconds: f64) void {
         self.world.clock += seconds;
