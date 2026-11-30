@@ -6,7 +6,14 @@ pub const Rect = abi.Rect;
 
 pub const Size = struct { width: f64, height: f64 };
 pub const Display = struct { identity: u32, frame: Rect, full_bounds: Rect, name: []const u8, built_in: bool };
-pub const App = struct { pid: i32, bundle: []const u8, launch: f64 };
+pub const App = struct {
+    pid: i32,
+    bundle: []const u8,
+    launch: f64,
+    /// How many more frame reads, frame writes and focus requests the application answers before it stops answering
+    /// Accessibility, as an application does while it waits on WindowServer. Null answers every request.
+    answers: ?usize = null,
+};
 /// What an application holds about one of its windows: the frame the fake screen shows.
 pub const Window = struct {
     identity: u64,
@@ -128,6 +135,15 @@ pub const World = struct {
         return null;
     }
 
+    /// Whether the application answers one more AX request about one of its windows. The request counts against `answers`.
+    pub fn answer(self: *World, pid: i32) bool {
+        const owner = self.app(pid) orelse return false;
+        const left = owner.answers orelse return true;
+        if (left == 0) return false;
+        owner.answers = left - 1;
+        return true;
+    }
+
     pub fn raise(self: *World, identity: u64) void {
         const target = self.window(identity) orelse return;
         target.stacking = self.next_stacking;
@@ -149,7 +165,7 @@ pub const World = struct {
     }
 
     /// scanWindows in native/platform.m: drops records of vanished windows, then observes every window,
-    /// applications in launch order and each application's windows front to back.
+    /// applications in launch order and each application's windows front to back. A scan does not count against `answers`.
     pub fn scan(self: *World) void {
         self.scan_needed = false;
         self.last_scan = self.clock;
@@ -160,6 +176,13 @@ pub const World = struct {
             } else index += 1;
         }
         for (self.apps.items) |owner| {
+            // A window list request that times out leaves every window of the application stale.
+            if (owner.answers == 0) {
+                for (self.records.items) |*entry| if (entry.observation.pid == owner.pid) {
+                    entry.observation.stale = true;
+                };
+                continue;
+            }
             var members: std.ArrayList(*Window) = .empty;
             defer members.deinit(allocator);
             for (self.windows.items) |*candidate| if (candidate.pid == owner.pid) members.append(allocator, candidate) catch @panic("out of memory");

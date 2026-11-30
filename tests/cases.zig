@@ -71,6 +71,11 @@ pub const all = [_]Case{
     .{ .name = "switching to an application from an empty workspace shows its workspace when focus_on_activate is on" },
     .{ .name = "a window in native fullscreen takes keyboard focus without a transition error" },
     .{ .name = "a window that leaves native fullscreen gets keyboard focus when its workspace shows again" },
+    .{ .name = "a workspace switch shows the other workspace while an application does not answer" },
+    .{ .name = "a window whose application did not answer during a workspace switch leaves the screen once it answers" },
+    .{ .name = "a hidden window whose application did not answer during a workspace switch shows on its tile once it answers" },
+    .{ .name = "a workspace switch shows the other workspace when an application stops answering after the last scan" },
+    .{ .name = "a workspace switch shows the other workspace when an application stops answering partway through it" },
     .{ .name = "the WMWindow mirror matches native/platform.h" },
     .{ .name = "the other C struct mirrors match their headers" },
 };

@@ -16,7 +16,7 @@ When an application takes focus for a window on a hidden workspace, as when a li
 
 Workspaces use reversible corner parking through public Accessibility APIs. macOS requires a narrow edge of parked windows to remain visible. They do not hide applications or minimize windows into the Dock. User-minimized and native-fullscreen windows are not moved. A native fullscreen window conservatively blocks its display.
 
-With Screen Recording permission, a nonactivating display snapshot covers a workspace transaction. Source parking and destination placement are read back before focus changes and the snapshot fades. Rejected placements trigger rollback. This is not an atomic compositor operation. Apps may constrain geometry or reject parking, and status reports the last transition error. WindowServer's on-screen list, matched by window ID, keeps windows on another native Space out of the transaction.
+With Screen Recording permission, a nonactivating display snapshot covers a workspace transaction. Source parking and destination placement are read back before focus changes and the snapshot fades. Rejected placements trigger rollback. A window whose application does not answer in time does not stop the switch. It stays where it is until its application answers, and then it parks or returns to its tile. This is not an atomic compositor operation. Apps may constrain geometry or reject parking, and status reports the last transition error. WindowServer's on-screen list, matched by window ID, keeps windows on another native Space out of the transaction.
 
 ## Recovery
 

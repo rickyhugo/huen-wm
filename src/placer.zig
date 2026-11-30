@@ -74,10 +74,11 @@ pub const Transaction = struct {
             };
             if (!included) continue;
             if (desktop.displayBlocked(window.display)) return error.NativeFullscreenBlocksPlacement;
-            if (window.observation.stale and (window.observation.onscreen or window.parked)) return error.StaleWindowBlocksPlacement;
+            // A window whose application does not answer, stale or unreadable, stays where it is with its parking ownership.
+            // Reconciliation places it once the application answers, so one busy application does not hold back the others.
             if (!window.eligible()) continue;
             var frame: Rect = undefined;
-            if (!native.platform_read_frame(window.identity, &frame)) return error.PlacementSnapshotUnreadable;
+            if (!native.platform_read_frame(window.identity, &frame)) continue;
             originals[index] = frame;
         }
         return .{ .store = store, .intent = intent, .screens = screens, .originals = originals, .selected = desktop.selected() };
@@ -139,7 +140,9 @@ pub const Transaction = struct {
         for (order[0..count], 0..) |index, position| {
             const window = &desktop.windows()[index];
             const outcome = if (window.visible()) placeVisible(window) else parkWindow(window);
-            if (outcome == .applied) continue;
+            // A window whose application stopped answering waits for it, like a window begin left out. A write that reached
+            // it before then already holds its recovery ownership.
+            if (outcome == .applied or outcome == .unreadable) continue;
             // An application that rejects its tile size must not block every other window. Float it, as reconcile does,
             // and derive goals again so later windows do not receive tiles sized around the rejected one.
             if (outcome == .rolled_back and window.visible() and !window.floating) {
