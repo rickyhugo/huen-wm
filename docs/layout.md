@@ -128,6 +128,9 @@ Application placement failures remain visible in the per-window error fields.
 
 Every tiled leaf has a minimum of 80 points in each dimension.
 An application can refuse a tile and answer with a larger or smaller frame, or expose a standard window whose size macOS reports as not settable.
+Only the frame that the manager reads back after a write is an answer.
+An application that does not answer within the AX timeout has refused nothing, so its window keeps its tile and the next reconciliation writes again.
+A window that reads back at its tile is placed, also when the write itself timed out.
 A width or height more than two points above the request becomes the window's learned minimum, capped at the usable extent of its display.
 A width or height more than two points below the request becomes the window's learned ceiling, storing both the accepted extent and the offered extent that it refused.
 Offers larger than the refused extent ask the application again so cell-snapping or lagging applications can grow when space opens.

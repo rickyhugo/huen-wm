@@ -163,6 +163,28 @@ pub fn @"a window that moves itself back on screen 301 seconds apart stays parke
     try expect(report.parked and !report.parking_exempt and manager.atCorner(mover), "the window parked again, got parked={} parking_exempt={}", .{ report.parked, report.parking_exempt });
 }
 
+/// A rule sends a new terminal window to workspace 2. Its application puts it back at the frame it opened at twice in
+/// the first half second, as Rex restores a saved frame while it launches.
+pub fn @"a window that its application moves back on screen twice while it launches stays parked"(manager: *Manager) !void {
+    manager.world.config.rules = &.{.{ .bundle = "com.example.terminal", .workspace = 1 }};
+    const editor = manager.addApp("com.example.editor");
+    const terminal = manager.addApp("com.example.terminal");
+    _ = manager.addWindow(editor, .{ .title = "Editor" });
+    try manager.start();
+    manager.tick(3);
+    const opened = manager.addWindow(terminal, .{ .title = "Session" });
+    const home = manager.frame(opened);
+    manager.tick(1);
+    for (0..2) |_| {
+        manager.world.window(opened).?.frame = home;
+        manager.world.scan_needed = true;
+        manager.tick(2);
+    }
+    manager.elapse(2);
+    const report = try manager.report(opened);
+    try expect(report.parked and !report.parking_exempt and manager.atCorner(opened), "the window parked, got parked={} parking_exempt={}", .{ report.parked, report.parking_exempt });
+}
+
 /// A floating window parks on workspace 2, and then its application refuses less than 900 by 300 points.
 /// Its parked frame is 500 by 400, so the size it accepts is 900 by 400.
 fn raisedMinimum(manager: *Manager) !u64 {

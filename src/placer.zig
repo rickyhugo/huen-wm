@@ -505,8 +505,12 @@ pub fn reconcile() void {
                 }
                 const duration = if (window.floating_restore and !window.managedFullscreen()) 0 else desktop.config().duration;
                 const needs_write = !desktop.framesNear(window.observation.frame, target, size_bounds.tolerance);
-                var accepted: Rect = window.observation.frame;
-                if (native.platform_frame(window.identity, target, duration, .visible_goal) and (duration != 0 or (native.platform_read_frame(window.identity, &accepted) and desktop.framesNear(accepted, target, 2)))) {
+                const animating = native.platform_frame(window.identity, target, duration, .visible_goal) and duration != 0;
+                var accepted: Rect = undefined;
+                // An application that does not answer has refused nothing, so a later reconcile writes again. A write that
+                // timed out can still land, so the frame the application reports decides whether it refused.
+                if (!animating and !native.platform_read_frame(window.identity, &accepted)) continue;
+                if (animating or desktop.framesNear(accepted, target, 2)) {
                     if (!window.floating and !window.managedFullscreen() and needs_write) window.placed = .{ .frame = target, .at = now + duration };
                     continue;
                 }
@@ -514,7 +518,6 @@ pub fn reconcile() void {
                     floatRejectedTile(window);
                     continue;
                 }
-                if (!native.platform_read_frame(window.identity, &accepted)) accepted = window.observation.frame;
                 if (!window.floating and learnBounds(window, target, accepted)) break :place true;
                 if (now - window.discovered < launch_grace) continue;
                 const tiled = !window.floating;

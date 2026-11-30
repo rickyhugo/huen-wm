@@ -13,6 +13,9 @@ pub const App = struct {
     /// How many more frame reads, frame writes and focus requests the application answers before it stops answering
     /// Accessibility, as an application does while it waits on WindowServer. Null answers every request.
     answers: ?usize = null,
+    /// How many of the next frame reads and writes time out before the application answers, as while its main thread
+    /// is busy. A write that times out still takes effect. The fake scan reads frames without them.
+    unanswered: usize = 0,
 };
 /// What an application holds about one of its windows: the frame the fake screen shows.
 pub const Window = struct {
@@ -128,6 +131,14 @@ pub const World = struct {
     pub fn app(self: *World, pid: i32) ?*App {
         for (self.apps.items) |*candidate| if (candidate.pid == pid) return candidate;
         return null;
+    }
+
+    /// Whether the application answers one frame read or write within the AX messaging timeout.
+    pub fn answersInTime(self: *World, pid: i32) bool {
+        const owner = self.app(pid) orelse return false;
+        if (owner.unanswered == 0) return true;
+        owner.unanswered -= 1;
+        return false;
     }
 
     pub fn record(self: *World, identity: u64) ?*Record {

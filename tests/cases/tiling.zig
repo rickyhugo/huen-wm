@@ -67,3 +67,41 @@ pub fn @"the mouse tile region of a lone window equals its frame"(manager: *Mana
     try expect(hits.len == 1 and hits[0].window_identity == lone, "one tile region, for window {d}, got {d}", .{ lone, hits.len });
     try expectFrame(hits[0].rect, manager.frame(lone), "the tile region");
 }
+
+/// A browser window and an editor window, tiled for two seconds: past the launch grace, in which a refusal is not counted.
+fn settledPair(manager: *Manager) !struct { browser: i32, page: u64, notes: u64, tiles: [2]Rect } {
+    const browser = manager.addApp("com.example.browser");
+    const editor = manager.addApp("com.example.editor");
+    const page = manager.addWindow(browser, .{ .title = "Page" });
+    const notes = manager.addWindow(editor, .{ .title = "Notes" });
+    try manager.start();
+    manager.tick(3);
+    manager.advance(2);
+    manager.tick(2);
+    return .{ .browser = browser, .page = page, .notes = notes, .tiles = .{ manager.frame(page), manager.frame(notes) } };
+}
+
+fn expectKeptTiles(manager: *Manager, pair: anytype) !void {
+    const report = try manager.report(pair.page);
+    try expect(!report.floating, "the browser window still tiled, got floating={} placement_error={?s}", .{ report.floating, report.placement_error });
+    try expectFrame(manager.frame(pair.page), pair.tiles[0], "the browser window on its tile");
+    try expectFrame(manager.frame(pair.notes), pair.tiles[1], "the editor window on its tile");
+}
+
+/// A busy application times out every frame read and write for two scans. It has refused nothing.
+pub fn @"a tiled window whose application stops answering for a moment keeps its tile"(manager: *Manager) !void {
+    const pair = try settledPair(manager);
+    manager.world.app(pair.browser).?.unanswered = 1000;
+    manager.tick(2);
+    manager.world.app(pair.browser).?.unanswered = 0;
+    manager.tick(2);
+    try expectKeptTiles(manager, pair);
+}
+
+/// A busy application answers one frame read after the AX timeout, then answers the next one with the window on its tile.
+pub fn @"a tiled window whose application answers one frame read late keeps its tile"(manager: *Manager) !void {
+    const pair = try settledPair(manager);
+    manager.world.app(pair.browser).?.unanswered = 1;
+    manager.tick(2);
+    try expectKeptTiles(manager, pair);
+}
