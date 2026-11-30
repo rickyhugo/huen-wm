@@ -211,16 +211,34 @@ lua_State *platform_lua_open(void) {
 static BOOL readInvalidElement = NO;
 // Set when an AX read times out. A scan stops reading that application, or each further read would wait for the timeout again.
 static BOOL readTimedOut = NO;
+// Processes with a read that timed out since the current timer tick, scan or command began. A frame read of their windows
+// fails at once as a timeout, so an application that does not answer delays a transaction by one timeout, not one per window.
+// A write that times out does not add its process, because a window that reads back at its goal counts as placed.
+static NSMutableSet<NSNumber *> *stalledProcesses;
+static void noteReadError(AXUIElementRef element, AXError error) {
+    if (error == kAXErrorInvalidUIElement) readInvalidElement = YES;
+    if (error != kAXErrorCannotComplete) return;
+    readTimedOut = YES;
+    pid_t process = 0;
+    if (AXUIElementGetPid(element, &process) == kAXErrorSuccess) [stalledProcesses addObject:@(process)];
+}
+static BOOL processStalled(AXUIElementRef element) {
+    pid_t process = 0;
+    if (AXUIElementGetPid(element, &process) != kAXErrorSuccess || ![stalledProcesses containsObject:@(process)]) return NO;
+    readTimedOut = YES;
+    return YES;
+}
 static id attribute(AXUIElementRef element, CFStringRef name) {
     CFTypeRef result = NULL;
     AXError error = AXUIElementCopyAttributeValue(element, name, &result);
-    if (error == kAXErrorCannotComplete) readTimedOut = YES;
-    if (error == kAXErrorInvalidUIElement) readInvalidElement = YES;
+    noteReadError(element, error);
     if (error != kAXErrorSuccess) return nil;
     return CFBridgingRelease(result);
 }
 
-typedef NS_ENUM(NSUInteger, WMWindowAttribute) { WMWindowPosition, WMWindowSize, WMWindowSubrole, WMWindowMinimized, WMWindowFullScreen, WMWindowTitle, WMWindowAttributeTotal };
+// A frame read asks for the first two attributes, a frame write for the first four, and a scan for all of them.
+typedef NS_ENUM(NSUInteger, WMWindowAttribute) { WMWindowPosition, WMWindowSize, WMWindowMinimized, WMWindowFullScreen, WMWindowSubrole, WMWindowTitle, WMWindowAttributeTotal };
+static const NSUInteger frameAttributeCount = WMWindowSize + 1, movableAttributeCount = WMWindowFullScreen + 1;
 static const CFStringRef windowAttributeNames[WMWindowAttributeTotal] = {
     [WMWindowPosition] = kAXPositionAttribute, [WMWindowSize] = kAXSizeAttribute, [WMWindowSubrole] = kAXSubroleAttribute,
     [WMWindowMinimized] = kAXMinimizedAttribute, [WMWindowFullScreen] = CFSTR("AXFullScreen"), [WMWindowTitle] = kAXTitleAttribute,
@@ -229,16 +247,16 @@ typedef NS_ENUM(NSInteger, WMAttributeSource) { WMAttributesMissing, WMAttribute
 // A window whose application rejects the batch call is read one attribute at a time.
 typedef struct { AXUIElementRef element; WMAttributeSource source; NSArray *values; } WindowAttributeValues;
 
-static WindowAttributeValues readWindowAttributes(AXUIElementRef element) {
-    static CFArrayRef names;
-    if (!names) names = CFArrayCreate(NULL, (const void **)windowAttributeNames, WMWindowAttributeTotal, &kCFTypeArrayCallBacks);
+// Reads the first `count` attributes of `windowAttributeNames`.
+static WindowAttributeValues readWindowAttributes(AXUIElementRef element, NSUInteger count) {
+    static CFArrayRef names[WMWindowAttributeTotal + 1];
+    if (!names[count]) names[count] = CFArrayCreate(NULL, (const void **)windowAttributeNames, (CFIndex)count, &kCFTypeArrayCallBacks);
     CFArrayRef values = NULL;
-    AXError error = AXUIElementCopyMultipleAttributeValues(element, names, 0, &values);
+    AXError error = AXUIElementCopyMultipleAttributeValues(element, names[count], 0, &values);
     NSArray *batch = CFBridgingRelease(values);
-    if (error == kAXErrorCannotComplete) readTimedOut = YES;
-    if (error == kAXErrorInvalidUIElement) readInvalidElement = YES;
+    noteReadError(element, error);
     if (error == kAXErrorCannotComplete || error == kAXErrorInvalidUIElement) return (WindowAttributeValues){element, WMAttributesMissing, nil};
-    if (error != kAXErrorSuccess || ![batch isKindOfClass:NSArray.class] || batch.count != WMWindowAttributeTotal) return (WindowAttributeValues){element, WMAttributesSingle, nil};
+    if (error != kAXErrorSuccess || ![batch isKindOfClass:NSArray.class] || batch.count != count) return (WindowAttributeValues){element, WMAttributesSingle, nil};
     return (WindowAttributeValues){element, WMAttributesBatch, batch};
 }
 
@@ -251,8 +269,7 @@ static id windowAttribute(const WindowAttributeValues *attributes, WMWindowAttri
     if (CFGetTypeID(entry) != AXValueGetTypeID() || AXValueGetType(entry) != kAXValueAXErrorType) return value;
     AXError error = kAXErrorFailure;
     AXValueGetValue(entry, kAXValueAXErrorType, &error);
-    if (error == kAXErrorCannotComplete) readTimedOut = YES;
-    if (error == kAXErrorInvalidUIElement) readInvalidElement = YES;
+    noteReadError(attributes->element, error);
     return nil;
 }
 
@@ -268,14 +285,23 @@ static BOOL windowFrame(const WindowAttributeValues *attributes, WMRect *frame) 
 }
 
 static BOOL readFrame(AXUIElementRef element, WMRect *frame) {
-    WindowAttributeValues single = {element, WMAttributesSingle, nil};
-    return windowFrame(&single, frame);
+    if (processStalled(element)) return NO;
+    WindowAttributeValues attributes = readWindowAttributes(element, frameAttributeCount);
+    return windowFrame(&attributes, frame);
 }
 
-static BOOL canMove(WindowRecord *record) {
-    id minimized = attribute(record.element, kAXMinimizedAttribute);
-    id fullscreen = attribute(record.element, CFSTR("AXFullScreen"));
-    return minimized && fullscreen && ![minimized boolValue] && ![fullscreen boolValue];
+// What a frame write needs, from one read. A window is movable only when it reports both its minimized and its full-screen
+// state and is in neither.
+typedef struct { WMRect frame; BOOL readable; BOOL movable; } WindowMovableState;
+static WindowMovableState readMovableState(AXUIElementRef element) {
+    WindowMovableState state = {0};
+    if (processStalled(element)) return state;
+    WindowAttributeValues attributes = readWindowAttributes(element, movableAttributeCount);
+    state.readable = windowFrame(&attributes, &state.frame);
+    id minimized = windowAttribute(&attributes, WMWindowMinimized);
+    id fullscreen = windowAttribute(&attributes, WMWindowFullScreen);
+    state.movable = minimized && fullscreen && ![minimized boolValue] && ![fullscreen boolValue];
+    return state;
 }
 
 static NSUInteger largestScreen(WMRect frame) {
@@ -294,12 +320,14 @@ static NSUInteger largestScreen(WMRect frame) {
 
 // Shared by every cross-display settle in one run-loop tick or command, so moving many windows cannot stall it.
 static double settleBudgetDeadline = 0;
-void platform_settle_budget_begin(void) { settleBudgetDeadline = CACurrentMediaTime() + 0.1; }
+// The same moments start a new set of stalled processes.
+void platform_settle_budget_begin(void) { settleBudgetDeadline = CACurrentMediaTime() + 0.1; [stalledProcesses removeAllObjects]; }
 
-static BOOL writeFrame(WindowRecord *record, WMRect frame, BOOL settle) {
-    if (!canMove(record)) return NO;
-    WMRect current = {0};
-    BOOL priorReadable = readFrame(record.element, &current);
+// `state` is the window's state read just before this write.
+static BOOL writeFrame(WindowRecord *record, WMRect frame, BOOL settle, WindowMovableState state) {
+    if (!state.movable) return NO;
+    WMRect current = state.frame;
+    BOOL priorReadable = state.readable;
     BOOL resizeNeeded = record.sizeSettable && (!priorReadable || current.width != frame.width || current.height != frame.height);
     CGPoint origin = CGPointMake(frame.left, frame.top);
     CGSize extent = CGSizeMake(frame.width, frame.height);
@@ -442,7 +470,7 @@ static void scanWindows(pid_t onlyProcess) {
                 WMWindow observation = record.observation; observation.stale = true; record.observation = observation;
                 if (record.liveness == WMRecordInvalidPending) { record.liveness = WMRecordAlive; record.invalidSince = 0; }
             }
-            if (scanResult == kAXErrorCannotComplete) countTimeout(process);
+            if (scanResult == kAXErrorCannotComplete) { countTimeout(process); [stalledProcesses addObject:process]; }
             CFRelease(appElement); continue;
         }
         forgetTimeouts(application.processIdentifier);
@@ -455,7 +483,7 @@ static void scanWindows(pid_t onlyProcess) {
             AXUIElementSetMessagingTimeout(element, 0.08);
             WMRect frame;
             readInvalidElement = NO;
-            reads[index] = readWindowAttributes(element);
+            reads[index] = readWindowAttributes(element, WMWindowAttributeTotal);
             if (windowFrame(&reads[index], &frame)) frames[[NSValue valueWithPointer:element]] = [NSValue valueWithBytes:&frame objCType:@encode(WMRect)];
             else if (readInvalidElement) invalidCount++;
             if (readTimedOut) break;
@@ -657,14 +685,15 @@ bool platform_frame(uint64_t identity, WMRect frame, double duration, WMFrameInt
         WMRect priorTarget = record.target;
         if (duration > 0 && record.motion == WMMotionRejected && framesNear(priorTarget, frame, 2)) return false;
         if (duration > 0 && memcmp(&priorTarget, &frame, sizeof(frame)) == 0 && record.motion == WMMotionAnimating) return true;
-        WMRect current;
-        if (!readFrame(record.element, &current)) return false;
+        WindowMovableState state = readMovableState(record.element);
+        if (!state.readable) return false;
+        WMRect current = state.frame;
         BOOL near = framesNear(current, frame, intent == WMFrameIntentVerifiedPlacement ? 0 : 2);
         record.motion = WMMotionIdle; record.target = frame;
         if (!near) record.changed = YES;
         if (near || duration <= 0) {
             record.animationDuration = 0;
-            BOOL applied = near || writeFrame(record, frame, YES);
+            BOOL applied = near || writeFrame(record, frame, YES, state);
             return applied;
         }
         record.animationStart = current; record.animationTime = CACurrentMediaTime(); record.animationDuration = duration; record.motion = WMMotionAnimating;
@@ -687,7 +716,7 @@ bool platform_read_frame(uint64_t identity, WMRect *frame) {
 bool platform_adopt_original(uint64_t identity, WMRect frame, WMRect *actual) {
     for (WindowRecord *record in records) if (record.observation.identity == identity) {
         record.original = frame;
-        writeFrame(record, frame, YES);
+        writeFrame(record, frame, YES, readMovableState(record.element));
         BOOL readable = readFrame(record.element, actual);
         BOOL verified = readable && framesNear(*actual, frame, 2);
         record.changed = !verified;
@@ -1127,9 +1156,12 @@ size_t platform_restore(void) {
     for (WindowRecord *record in records) {
         record.animationDuration = 0; record.motion = WMMotionIdle;
         if (!record.changed) continue;
+        // Shutdown does not retry, so restore asks every window even when another window of its application timed out.
+        [stalledProcesses removeAllObjects];
+        WindowMovableState state = readMovableState(record.element);
         WMRect actual;
-        if (canMove(record)) {
-            writeFrame(record, record.original, YES);
+        if (state.movable) {
+            writeFrame(record, record.original, YES, state);
             if (readFrame(record.element, &actual) && framesNear(actual, record.original, 2)) { record.changed = NO; continue; }
         }
         outstanding++;
@@ -1298,7 +1330,7 @@ int platform_main(int argc, char **argv) {
         if (lockDescriptor < 0 || flock(lockDescriptor, LOCK_EX | LOCK_NB) != 0) { if (lockDescriptor >= 0) close(lockDescriptor); fputs("huen-wm already running or lock unavailable\n", stderr); return 1; }
         if (!AXIsProcessTrusted()) { fputs("Accessibility permission required. Grant it to the signed Huen WM app in System Settings, then start explicitly. No permission was requested.\n", stderr); close(lockDescriptor); return 1; }
         [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        records = [NSMutableArray array]; observers = [NSMutableDictionary dictionary]; applications = [NSMutableDictionary dictionary]; timeoutCounts = [NSMutableDictionary dictionary]; timeoutRetryTimes = [NSMutableDictionary dictionary]; enhancedInterfaces = [NSMutableDictionary dictionary];
+        records = [NSMutableArray array]; observers = [NSMutableDictionary dictionary]; applications = [NSMutableDictionary dictionary]; timeoutCounts = [NSMutableDictionary dictionary]; timeoutRetryTimes = [NSMutableDictionary dictionary]; enhancedInterfaces = [NSMutableDictionary dictionary]; stalledProcesses = [NSMutableSet set];
         if (!wm_initialize(configPath.fileSystemRepresentation)) { close(lockDescriptor); return 1; }
         EventTypeSpec hotkeyEvent = {kEventClassKeyboard, kEventHotKeyPressed}; InstallApplicationEventHandler(hotkeyCallback, 1, &hotkeyEvent, NULL, NULL);
         if (!wm_activate_config()) { close(lockDescriptor); return 1; }
@@ -1416,7 +1448,7 @@ int platform_main(int argc, char **argv) {
                 if (record.observation.stale || !record.observation.onscreen || record.observation.minimized || record.observation.fullscreen) { record.animationDuration = 0; record.motion = WMMotionIdle; continue; }
                 double progress = MIN(1, (now - record.animationTime) / record.animationDuration); double eased = 1 - pow(1 - progress, 3);
                 WMRect start = record.animationStart, target = record.target;
-                BOOL applied = writeFrame(record, (WMRect){start.left + (target.left - start.left) * eased, start.top + (target.top - start.top) * eased, start.width + (target.width - start.width) * eased, start.height + (target.height - start.height) * eased}, progress >= 1);
+                BOOL applied = writeFrame(record, (WMRect){start.left + (target.left - start.left) * eased, start.top + (target.top - start.top) * eased, start.width + (target.width - start.width) * eased, start.height + (target.height - start.height) * eased}, progress >= 1, readMovableState(record.element));
                 if (!applied || progress >= 1) {
                     WMRect actual;
                     record.motion = !applied || !readFrame(record.element, &actual) || !framesNear(actual, target, 2) ? WMMotionRejected : WMMotionIdle;
