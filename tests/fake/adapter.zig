@@ -74,23 +74,24 @@ export fn platform_refresh_windows(output: [*]abi.Window, capacity: usize) usize
 export fn platform_read_frame(identity: u64, frame: *abi.Rect) bool {
     if (world.record(identity) == null) return false;
     const truth = world.window(identity) orelse return false;
-    if (!world.answer(truth.pid)) return false;
+    if (!world.answer(truth.pid) or !world.answersInTime(truth.pid)) return false;
     frame.* = truth.frame;
     return true;
 }
 
-/// Writes at once: the fake screen has no animation. A visible goal within 2 points, or a verified placement at
-/// the exact frame, is not written again, as in native/platform.m.
+/// Reads the frame, then writes at once: the fake screen has no animation. A visible goal within 2 points, or a
+/// verified placement at the exact frame, is not written again, as in native/platform.m.
 export fn platform_frame(identity: u64, frame: abi.Rect, _: f64, intent: abi.FrameIntent) bool {
     const entry = world.record(identity) orelse return false;
     if (entry.observation.stale or entry.observation.minimized or entry.observation.fullscreen) return false;
     const truth = world.window(identity) orelse return false;
-    if (!world.answer(truth.pid)) return false;
+    if (!world.answer(truth.pid) or !world.answersInTime(truth.pid)) return false;
     const near = model.framesNear(truth.frame, frame, if (intent == .verified_placement) 0 else 2);
     if (!near) entry.changed = true;
+    const answered = near or world.answersInTime(truth.pid);
     const applied = near or world.writeFrame(identity, frame);
     if (applied and intent == .verified_placement) entry.observation.onscreen = true;
-    return applied;
+    return applied and answered;
 }
 
 /// Writes every window the manager changed back to the frame the adapter first observed.

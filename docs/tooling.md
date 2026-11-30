@@ -89,6 +89,7 @@ The suite has no tests of the command line.
 It models Accessibility, Carbon, the clock, and the private files, as `native/platform.m` behaves where a case depends on it.
 For example, a window is on screen only when it touches a display and no other window of its application has a frame within 4 points.
 The fake writes every frame at once, so the suite does not cover animation.
+A fake application can time out frame reads and writes, as a busy one does, and a write that times out still takes effect.
 `tests/layout.c` checks the Zig mirrors in `tests/fake/abi.zig` against the C headers, because the linker matches the adapter by name only.
 
 To add a case:
