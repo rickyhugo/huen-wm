@@ -69,6 +69,59 @@ static void countTimeout(NSNumber *process) {
     timeoutCounts[process] = @(count);
     if (count >= 2) timeoutRetryTimes[process] = @(CACurrentMediaTime() + MIN(30.0, 0.5 * (double)(1u << MIN(count - 2, (NSUInteger)6))));
 }
+// With AXEnhancedUserInterface on, some applications (Chromium, Electron) animate each frame write, so a readback sees a frame in between.
+// The manager turns it off before it writes a frame and on again 0.25 seconds after the last write to that application.
+// An application without an entry has not been asked yet, or has the attribute on again.
+typedef NS_ENUM(NSInteger, WMEnhancedInterfacePhase) { WMEnhancedInterfaceUnsupported, WMEnhancedInterfaceOff, WMEnhancedInterfaceSuspended };
+@interface EnhancedInterfaceState : NSObject
+@property WMEnhancedInterfacePhase phase;
+// Off: the earliest time to ask again. Suspended: the time to turn the attribute back on.
+@property double time;
+@end
+@implementation EnhancedInterfaceState
+@end
+static NSMutableDictionary<NSNumber *, EnhancedInterfaceState *> *enhancedInterfaces;
+static const CFStringRef enhancedInterfaceAttribute = CFSTR("AXEnhancedUserInterface");
+
+static void suspendEnhancedInterface(pid_t pid) {
+    NSNumber *process = @(pid);
+    EnhancedInterfaceState *state = enhancedInterfaces[process];
+    double now = CACurrentMediaTime();
+    if (state.phase == WMEnhancedInterfaceSuspended) { state.time = now + 0.25; return; }
+    if (state && (state.phase == WMEnhancedInterfaceUnsupported || now < state.time)) return;
+    if ((timeoutRetryTimes[process] && now < timeoutRetryTimes[process].doubleValue) || NSWorkspace.sharedWorkspace.voiceOverEnabled) return;
+    if (!state) { state = [EnhancedInterfaceState new]; enhancedInterfaces[process] = state; }
+    AXUIElementRef application = AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(application, 0.08);
+    CFTypeRef value = NULL;
+    AXError error = AXUIElementCopyAttributeValue(application, enhancedInterfaceAttribute, &value);
+    BOOL enabled = error == kAXErrorSuccess && CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue(value);
+    if (value) CFRelease(value);
+    if (error == kAXErrorAttributeUnsupported) state.phase = WMEnhancedInterfaceUnsupported;
+    else if (enabled && AXUIElementSetAttributeValue(application, enhancedInterfaceAttribute, kCFBooleanFalse) == kAXErrorSuccess) { state.phase = WMEnhancedInterfaceSuspended; state.time = now + 0.25; }
+    else { state.phase = WMEnhancedInterfaceOff; state.time = now + 2; }
+    CFRelease(application);
+}
+
+// Once the attribute is on again, the next write asks again. An application that does not answer stays suspended when
+// `retry` is set, or it would keep the attribute off for good.
+static void resumeEnhancedInterface(NSNumber *process, BOOL retry) {
+    AXUIElementRef application = AXUIElementCreateApplication(process.intValue);
+    AXUIElementSetMessagingTimeout(application, 0.08);
+    AXError error = AXUIElementSetAttributeValue(application, enhancedInterfaceAttribute, kCFBooleanTrue);
+    CFRelease(application);
+    if (retry && error == kAXErrorCannotComplete) enhancedInterfaces[process].time = CACurrentMediaTime() + 2;
+    else [enhancedInterfaces removeObjectForKey:process];
+}
+
+// Turns the attribute back on for every application whose restore time is at or before the deadline.
+// Shutdown passes INFINITY, so no application stays suspended after the manager exits.
+static void resumeEnhancedInterfaces(double deadline) {
+    for (NSNumber *process in enhancedInterfaces.allKeys) {
+        EnhancedInterfaceState *state = enhancedInterfaces[process];
+        if (state.phase == WMEnhancedInterfaceSuspended && state.time <= deadline) resumeEnhancedInterface(process, isfinite(deadline));
+    }
+}
 static uint64_t nextIdentity = 1;
 // The first scan of every application also finds windows on other native Spaces. Later scans find only windows created since.
 static BOOL initialScanComplete = NO;
@@ -248,6 +301,7 @@ static BOOL writeFrame(WindowRecord *record, WMRect frame, BOOL settle) {
     CGSize extent = CGSizeMake(frame.width, frame.height);
     AXValueRef position = AXValueCreate(kAXValueCGPointType, &origin);
     AXValueRef size = AXValueCreate(kAXValueCGSizeType, &extent);
+    suspendEnhancedInterface(record.observation.pid);
     // Move before resizing to avoid clamping at the old origin, then restore the origin after resizing.
     AXError initialPositionResult = AXUIElementSetAttributeValue(record.element, kAXPositionAttribute, position);
     // Even an unchanged size can be clamped after moving down or offscreen.
@@ -350,6 +404,7 @@ static void scanWindows(pid_t onlyProcess) {
             if (observer) { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes); CFRelease(observer); [observers removeObjectForKey:process]; }
             NSIndexSet *expired = [records indexesOfObjectsPassingTest:^BOOL(WindowRecord *record, NSUInteger index, BOOL *stop) { (void)index; (void)stop; return record.observation.pid == application.processIdentifier; }];
             [records removeObjectsAtIndexes:expired];
+            [enhancedInterfaces removeObjectForKey:process];
         }
         applications[process] = application;
         [livePids addObject:process];
@@ -497,7 +552,13 @@ static void scanWindows(pid_t onlyProcess) {
     NSIndexSet *dead = [records indexesOfObjectsPassingTest:^BOOL(WindowRecord *record, NSUInteger index, BOOL *stop) { (void)index; (void)stop; return ![livePids containsObject:@(record.observation.pid)]; }];
     [records removeObjectsAtIndexes:dead];
     for (NSNumber *process in observers.allKeys) if (![livePids containsObject:process]) { AXObserverRef observer = [observers[process] pointerValue]; CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes); CFRelease(observer); [observers removeObjectForKey:process]; }
-    for (NSNumber *process in applications.allKeys) if (![livePids containsObject:process]) { [applications removeObjectForKey:process]; forgetTimeouts(process.intValue); }
+    for (NSNumber *process in applications.allKeys) if (![livePids containsObject:process]) {
+        // A running application that the scan no longer manages gets the attribute back. A pid that no longer runs may belong to another process.
+        EnhancedInterfaceState *state = enhancedInterfaces[process];
+        if (state.phase == WMEnhancedInterfaceSuspended && !applications[process].terminated) resumeEnhancedInterface(process, NO);
+        [enhancedInterfaces removeObjectForKey:process];
+        [applications removeObjectForKey:process]; forgetTimeouts(process.intValue);
+    }
     if (!onlyProcess) initialScanComplete = YES;
 }
 
@@ -1207,7 +1268,7 @@ int platform_main(int argc, char **argv) {
         if (lockDescriptor < 0 || flock(lockDescriptor, LOCK_EX | LOCK_NB) != 0) { if (lockDescriptor >= 0) close(lockDescriptor); fputs("huen-wm already running or lock unavailable\n", stderr); return 1; }
         if (!AXIsProcessTrusted()) { fputs("Accessibility permission required. Grant it to the signed Huen WM app in System Settings, then start explicitly. No permission was requested.\n", stderr); close(lockDescriptor); return 1; }
         [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        records = [NSMutableArray array]; observers = [NSMutableDictionary dictionary]; applications = [NSMutableDictionary dictionary]; timeoutCounts = [NSMutableDictionary dictionary]; timeoutRetryTimes = [NSMutableDictionary dictionary];
+        records = [NSMutableArray array]; observers = [NSMutableDictionary dictionary]; applications = [NSMutableDictionary dictionary]; timeoutCounts = [NSMutableDictionary dictionary]; timeoutRetryTimes = [NSMutableDictionary dictionary]; enhancedInterfaces = [NSMutableDictionary dictionary];
         if (!wm_initialize(configPath.fileSystemRepresentation)) { close(lockDescriptor); return 1; }
         EventTypeSpec hotkeyEvent = {kEventClassKeyboard, kEventHotKeyPressed}; InstallApplicationEventHandler(hotkeyCallback, 1, &hotkeyEvent, NULL, NULL);
         if (!wm_activate_config()) { close(lockDescriptor); return 1; }
@@ -1326,6 +1387,7 @@ int platform_main(int argc, char **argv) {
                     markChanged();
                 }
             }
+            resumeEnhancedInterfaces(CACurrentMediaTime());
             int client = accept(serverSocket, NULL, NULL);
             if (client >= 0) {
                 double deadline = CACurrentMediaTime() + 0.1;
@@ -1365,7 +1427,10 @@ int platform_main(int argc, char **argv) {
             }
             if (stopping && wm_shutdown()) { [NSApp stop:nil]; NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0]; [NSApp postEvent:wake atStart:NO]; }
         }];
-        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes]; serviceActive = YES; [NSApp run]; serviceActive = NO; [timer invalidate]; huen_observe_stop();
+        [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes]; serviceActive = YES; [NSApp run]; serviceActive = NO; [timer invalidate];
+        // Shutdown has restored the windows, so no frame write follows.
+        resumeEnhancedInterfaces(INFINITY);
+        huen_observe_stop();
         close(serverSocket); unlink(socketPath.fileSystemRepresentation); close(lockDescriptor); return 0;
     }
 }
