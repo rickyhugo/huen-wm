@@ -9,8 +9,12 @@ Accessibility lets a process enumerate application windows and request changes t
 Applications can reject these requests or enforce minimum sizes.
 A successful request does not prove that the resulting frame matches the requested frame.
 
-Window identity must not depend on the private `_AXUIElementGetWindow` function.
 The native adapter retains Accessibility objects and assigns internal window identities.
+Accessibility has no public link from a window to its WindowServer window ID.
+Without that link, a window can be matched to WindowServer's on-screen list only by frame, and windows of one application that share a frame cannot be told apart.
+The adapter therefore reads each window's ID once with the private `_AXUIElementGetWindow`.
+The function works with SIP enabled, and yabai, AeroSpace, Amethyst, and Rectangle depend on it.
+It is the only private function the manager calls.
 
 ## Workspaces
 

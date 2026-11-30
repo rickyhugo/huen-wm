@@ -16,6 +16,9 @@
 #include "scene.h"
 #include "observe.h"
 
+// Private, and available with SIP enabled. It is the only exact link from an AX window to its WindowServer window.
+extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identifier);
+
 typedef NS_ENUM(NSInteger, WMRecordLiveness) { WMRecordAlive, WMRecordDestroyedNotified, WMRecordInvalidPending };
 typedef NS_ENUM(NSInteger, WMCornerMeasurement) { WMCornerUnmeasured, WMCornerMeasuring, WMCornerMeasured, WMCornerUnmeasurable };
 
@@ -27,7 +30,8 @@ typedef NS_ENUM(NSInteger, WMCornerMeasurement) { WMCornerUnmeasured, WMCornerMe
 @property WMRect animationStart;
 @property double animationTime;
 @property double animationDuration;
-@property double placementVisibilityDeadline;
+@property CGWindowID windowID;
+@property double writeEchoDeadline;
 @property double estimatedCornerRadius;
 @property double cornerRadius;
 @property BOOL cornerMeasured;
@@ -225,7 +229,7 @@ static BOOL writeFrame(WindowRecord *record, WMRect frame, BOOL settle) {
             rewritten = YES;
         }
     }
-    if (applied) record.placementVisibilityDeadline = CACurrentMediaTime() + 0.25;
+    if (applied) record.writeEchoDeadline = CACurrentMediaTime() + 0.25;
     CFRelease(position); CFRelease(size);
     return applied;
 }
@@ -267,7 +271,7 @@ static void observationCallback(AXObserverRef observer, AXUIElementRef element, 
     if (CFEqual(notification, kAXMovedNotification) || CFEqual(notification, kAXResizedNotification)) {
         // An application reports our own frame write back. That is not a change a command has to scan for.
         for (WindowRecord *record in records) if (CFEqual(record.element, element)) {
-            if (CACurrentMediaTime() < record.placementVisibilityDeadline) return;
+            if (CACurrentMediaTime() < record.writeEchoDeadline) return;
             break;
         }
     }
@@ -283,196 +287,175 @@ static void freezeRecordsForUnavailableSession(void) {
 }
 
 // A nonzero process limits AX reads to that application. Other applications keep their last observations.
-// AX can reflect our placement before WindowServer publishes the matching CG bounds, so a scan with an unmatched placement retries.
 static void scanWindows(pid_t onlyProcess) {
-    for (NSUInteger attempt = 0; attempt < 3; attempt++) {
-        if (attempt) usleep(10000);
-        if (sessionUnavailable()) { freezeRecordsForUnavailableSession(); return; }
-        BOOL unmatched = NO;
-        NSMutableArray<WindowRecord *> *pendingRemovals = [NSMutableArray array];
-        NSArray *visibleWindows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-        inputWindowOrdering = visibleWindows;
-        NSMutableSet<NSNumber *> *livePids = [NSMutableSet set];
-        for (NSRunningApplication *application in NSWorkspace.sharedWorkspace.runningApplications) {
-            if (application.processIdentifier == getpid() || application.activationPolicy != NSApplicationActivationPolicyRegular) continue;
-            if (bundleFilter.length && ![application.bundleIdentifier isEqualToString:bundleFilter]) continue;
-            NSNumber *process = @(application.processIdentifier);
-            NSRunningApplication *previous = applications[process];
-            if (previous && (previous.terminated || (previous.launchDate && application.launchDate && ![previous.launchDate isEqualToDate:application.launchDate]))) {
-                AXObserverRef observer = [observers[process] pointerValue];
-                if (observer) { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes); CFRelease(observer); [observers removeObjectForKey:process]; }
-                NSIndexSet *expired = [records indexesOfObjectsPassingTest:^BOOL(WindowRecord *record, NSUInteger index, BOOL *stop) { (void)index; (void)stop; return record.observation.pid == application.processIdentifier; }];
-                [records removeObjectsAtIndexes:expired];
-            }
-            applications[process] = application;
-            [livePids addObject:process];
-            if (onlyProcess && application.processIdentifier != onlyProcess) continue;
-            if (!onlyProcess && (scanningForCommand ? timeoutCounts[process] != nil : timeoutRetryTimes[process] && CACurrentMediaTime() < timeoutRetryTimes[process].doubleValue)) continue;
-            AXUIElementRef appElement = AXUIElementCreateApplication(application.processIdentifier);
-            AXUIElementSetMessagingTimeout(appElement, 0.08);
-            AXObserverRef observer;
-            if (!observers[process] && AXObserverCreate(application.processIdentifier, observationCallback, &observer) == kAXErrorSuccess) {
-                BOOL registered = YES;
-                for (NSString *name in @[(__bridge NSString *)kAXWindowCreatedNotification, (__bridge NSString *)kAXFocusedWindowChangedNotification, (__bridge NSString *)kAXApplicationHiddenNotification, (__bridge NSString *)kAXApplicationShownNotification]) {
-                    AXError added = AXObserverAddNotification(observer, appElement, (__bridge CFStringRef)name, NULL);
-                    if (added != kAXErrorSuccess && added != kAXErrorNotificationAlreadyRegistered) registered = NO;
-                }
-                if (registered) {
-                    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes);
-                    observers[process] = [NSValue valueWithPointer:observer];
-                } else {
-                    // A launching application can reject registration. Retry soon, or its new windows would wait for periodic scans.
-                    // Applications that keep rejecting it are retried only by periodic scans.
-                    CFRelease(observer);
-                    if (application.launchDate && -application.launchDate.timeIntervalSinceNow < 5) requestSettleScans(application.processIdentifier);
-                }
-            }
-            CFTypeRef windowValues = NULL;
-            readTimedOut = NO;
-            AXError scanResult = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute, &windowValues);
-            if (scanResult != kAXErrorSuccess || !windowValues || CFGetTypeID(windowValues) != CFArrayGetTypeID()) {
-                if (windowValues) CFRelease(windowValues);
-                for (WindowRecord *record in records) if (record.observation.pid == application.processIdentifier) {
-                    WMWindow observation = record.observation; observation.stale = true; record.observation = observation;
-                    if (record.liveness == WMRecordInvalidPending) { record.liveness = WMRecordAlive; record.invalidSince = 0; }
-                }
-                if (scanResult == kAXErrorCannotComplete) countTimeout(process);
-                CFRelease(appElement); continue;
-            }
-            forgetTimeouts(application.processIdentifier);
-            NSArray *windows = CFBridgingRelease(windowValues);
-            NSMutableDictionary<NSValue *, NSValue *> *frames = [NSMutableDictionary dictionary];
-            NSUInteger invalidCount = 0;
-            for (id object in windows) {
-                AXUIElementRef element = (__bridge AXUIElementRef)object;
-                AXUIElementSetMessagingTimeout(element, 0.08);
-                WMRect frame;
-                readInvalidElement = NO;
-                if (readFrame(element, &frame)) frames[[NSValue valueWithPointer:element]] = [NSValue valueWithBytes:&frame objCType:@encode(WMRect)];
-                else if (readInvalidElement) invalidCount++;
-                if (readTimedOut) break;
-            }
-            // Every listed window of a tracked application reading invalid is the lock revoking AX before the session reports it.
-            if (!readTimedOut && windows.count > 0 && invalidCount == windows.count && !application.terminated) {
-                BOOL hasTrackedRecord = NO;
-                for (WindowRecord *candidate in records) if (candidate.observation.pid == application.processIdentifier) { hasTrackedRecord = YES; break; }
-                if (hasTrackedRecord) {
-                    CFRelease(appElement);
-                    freezeRecordsForUnavailableSession();
-                    return;
-                }
-            }
-            id focused = readTimedOut ? nil : attribute(appElement, kAXFocusedWindowAttribute);
-            NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
-            for (id object in windows) {
-                if (readTimedOut) break;
-                AXUIElementRef element = (__bridge AXUIElementRef)object;
-                WindowRecord *record = nil;
-                for (WindowRecord *candidate in records) if (candidate.observation.pid == application.processIdentifier && CFEqual(candidate.element, element)) { record = candidate; break; }
-                if (record) { record.liveness = WMRecordAlive; record.invalidSince = 0; }
-                NSString *subrole = attribute(element, kAXSubroleAttribute);
-                BOOL standard = [subrole isEqualToString:(__bridge NSString *)kAXStandardWindowSubrole];
-                NSValue *cachedFrame = frames[[NSValue valueWithPointer:element]];
-                if (record && (!subrole || (standard && !cachedFrame))) { [seen addObject:@(record.observation.identity)]; WMWindow observation = record.observation; observation.stale = true; record.observation = observation; continue; }
-                if (!standard || !cachedFrame) continue;
-                WMRect frame;
-                [cachedFrame getValue:&frame];
-                if (!record) {
-                    if (records.count >= 1024) continue;
-                    Boolean positionSettable = false, sizeSettable = false;
-                    AXUIElementIsAttributeSettable(element, kAXPositionAttribute, &positionSettable);
-                    AXUIElementIsAttributeSettable(element, kAXSizeAttribute, &sizeSettable);
-                    if (!positionSettable) continue;
-                    record = [WindowRecord new]; record.element = (AXUIElementRef)CFRetain(element); record.original = frame; record.sizeSettable = sizeSettable;
-                    // WindowServer can publish a new window tens of milliseconds after AX does. A window created after the first scan
-                    // in an application that is not hidden opens on the current Space, so place it at once and let WindowServer
-                    // confirm it within the deadline. Without that confirmation it stops being eligible, as before.
-                    // Other new windows only make the scan retry instead of waiting unplaced for the next scan.
-                    BOOL revealing = revealApplication && revealApplication.processIdentifier == application.processIdentifier;
-                    // WindowServer does not list a hidden application's window, so that window stays assumed until it is shown.
-                    if (initialScanComplete && (!application.hidden || revealing)) record.assumedVisibleDeadline = (revealing ? revealDeadline : CACurrentMediaTime()) + 0.5;
-                    else record.placementVisibilityDeadline = CACurrentMediaTime() + 0.25;
-                    WMWindow initial = {0}; initial.identity = nextIdentity++; initial.pid = application.processIdentifier; record.observation = initial;
-                    [records addObject:record];
-                    observer = [observers[process] pointerValue];
-                    if (observer) for (NSString *name in @[(__bridge NSString *)kAXUIElementDestroyedNotification, (__bridge NSString *)kAXMovedNotification, (__bridge NSString *)kAXResizedNotification, (__bridge NSString *)kAXWindowMiniaturizedNotification, (__bridge NSString *)kAXWindowDeminiaturizedNotification]) AXObserverAddNotification(observer, element, (__bridge CFStringRef)name, (void *)(uintptr_t)initial.identity);
-                }
-                WMWindow observation = record.observation;
-                observation.frame = frame; observation.stale = false; observation.public_window_id = 0;
-                NSUInteger matchingAX = 0, matchingCG = 0;
-                NSUInteger matchedOrder = NSNotFound;
-                for (NSValue *candidate in frames.allValues) {
-                    WMRect candidateFrame; [candidate getValue:&candidateFrame];
-                    if (framesNear(frame, candidateFrame, 4)) matchingAX++;
-                }
-                for (NSDictionary *visibleWindow in visibleWindows) {
-                    if ([visibleWindow[(__bridge NSString *)kCGWindowOwnerPID] intValue] != application.processIdentifier || [visibleWindow[(__bridge NSString *)kCGWindowLayer] intValue] != 0) continue;
-                    CGRect bounds;
-                    if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)visibleWindow[(__bridge NSString *)kCGWindowBounds], &bounds) && framesNear(frame, (WMRect){bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height}, 4)) {
-                        matchingCG++;
-                        matchedOrder = [visibleWindows indexOfObjectIdenticalTo:visibleWindow];
-                        observation.public_window_id = [visibleWindow[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];
-                    }
-                }
-                BOOL readable = frames.count == windows.count;
-                BOOL unique = readable && matchingAX == 1;
-                BOOL assumedVisible = unique && matchingCG == 0 && CACurrentMediaTime() < record.assumedVisibleDeadline;
-                // An application such as Chrome opens a new window at the frame of the last one. WindowServer cannot tell
-                // windows at one frame apart, so they are on screen when it lists as many there as AX does, without a public ID.
-                observation.onscreen = readable && (matchingCG == matchingAX || assumedVisible);
-                observation.stack_order = matchedOrder == NSNotFound ? UINT32_MAX : (uint32_t)matchedOrder;
-                if (!observation.onscreen || !unique) observation.public_window_id = 0;
-                observation.hit_eligible = platform_input_rect_unobscured(observation.public_window_id, frame);
-                observation.minimized = [attribute(element, kAXMinimizedAttribute) boolValue];
-                observation.fullscreen = [attribute(element, CFSTR("AXFullScreen")) boolValue];
-                if (!observation.minimized && !observation.fullscreen && unique && matchingCG == 0 && !assumedVisible && CACurrentMediaTime() < record.placementVisibilityDeadline) unmatched = YES;
-                observation.focused = application.active && focused && CFEqual((__bridge CFTypeRef)focused, element);
-                copyUTF8(observation.bundle, sizeof(observation.bundle), application.bundleIdentifier);
-                observation.process_token = application.launchDate ? application.launchDate.timeIntervalSinceReferenceDate : 0;
-                NSString *title = attribute(element, kAXTitleAttribute);
-                observation.title_complete = copyUTF8(observation.title, sizeof(observation.title), [title isKindOfClass:NSString.class] ? title : @"");
-                record.observation = observation;
-                [seen addObject:@(observation.identity)];
-            }
-            if (readTimedOut) {
-                // The application stopped answering partway, usually while it launches or is busy. Keep its records as they
-                // are: the windows not reached are unknown, not gone.
-                countTimeout(process);
-                if (onlyProcess) processScanRetryTime = CACurrentMediaTime() + 0.05;
-                CFRelease(appElement); continue;
-            }
-            double now = CACurrentMediaTime();
-            for (WindowRecord *record in records) {
-                if (record.observation.pid != application.processIdentifier || [seen containsObject:@(record.observation.identity)]) continue;
-                CFTypeRef role = NULL, minimized = NULL;
-                AXError roleResult = AXUIElementCopyAttributeValue(record.element, kAXRoleAttribute, &role);
-                AXError minimizedResult = AXUIElementCopyAttributeValue(record.element, kAXMinimizedAttribute, &minimized);
-                BOOL invalidHandle = roleResult == kAXErrorInvalidUIElement || minimizedResult == kAXErrorInvalidUIElement;
-                BOOL nonWindowRole = roleResult == kAXErrorSuccess && role && !CFEqual(role, kAXWindowRole);
-                WMWindow observation = record.observation;
-                observation.stale = true; observation.onscreen = false; observation.focused = false;
-                if (minimizedResult == kAXErrorSuccess && minimized && CFGetTypeID(minimized) == CFBooleanGetTypeID()) observation.minimized = CFBooleanGetValue(minimized);
-                record.observation = observation;
-                record.animationDuration = 0; record.motion = WMMotionIdle;
-                if (role) CFRelease(role);
-                if (minimized) CFRelease(minimized);
-                if (!nonWindowRole && invalidHandle && record.liveness == WMRecordAlive) {
-                    record.liveness = WMRecordInvalidPending;
-                    record.invalidSince = now;
-                    requestSettleScans(record.observation.pid);
-                } else if (nonWindowRole || (invalidHandle && (record.liveness == WMRecordDestroyedNotified || now - record.invalidSince >= 0.5))) [pendingRemovals addObject:record];
-            }
-            CFRelease(appElement);
+    if (sessionUnavailable()) { freezeRecordsForUnavailableSession(); return; }
+    NSMutableArray<WindowRecord *> *pendingRemovals = [NSMutableArray array];
+    NSArray *visibleWindows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    inputWindowOrdering = visibleWindows;
+    // WindowServer lists on-screen windows front to back. A window's position in that list is its stacking order.
+    NSMutableDictionary<NSNumber *, NSNumber *> *stackOrders = [NSMutableDictionary dictionary];
+    [visibleWindows enumerateObjectsUsingBlock:^(NSDictionary *visibleWindow, NSUInteger order, BOOL *stop) {
+        (void)stop;
+        if ([visibleWindow[(__bridge NSString *)kCGWindowLayer] intValue] == 0) stackOrders[visibleWindow[(__bridge NSString *)kCGWindowNumber]] = @(order);
+    }];
+    NSMutableSet<NSNumber *> *livePids = [NSMutableSet set];
+    for (NSRunningApplication *application in NSWorkspace.sharedWorkspace.runningApplications) {
+        if (application.processIdentifier == getpid() || application.activationPolicy != NSApplicationActivationPolicyRegular) continue;
+        if (bundleFilter.length && ![application.bundleIdentifier isEqualToString:bundleFilter]) continue;
+        NSNumber *process = @(application.processIdentifier);
+        NSRunningApplication *previous = applications[process];
+        if (previous && (previous.terminated || (previous.launchDate && application.launchDate && ![previous.launchDate isEqualToDate:application.launchDate]))) {
+            AXObserverRef observer = [observers[process] pointerValue];
+            if (observer) { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes); CFRelease(observer); [observers removeObjectForKey:process]; }
+            NSIndexSet *expired = [records indexesOfObjectsPassingTest:^BOOL(WindowRecord *record, NSUInteger index, BOOL *stop) { (void)index; (void)stop; return record.observation.pid == application.processIdentifier; }];
+            [records removeObjectsAtIndexes:expired];
         }
-        if (sessionUnavailable()) { freezeRecordsForUnavailableSession(); return; }
-        if (pendingRemovals.count > 0) [records removeObjectsInArray:pendingRemovals];
-        NSIndexSet *dead = [records indexesOfObjectsPassingTest:^BOOL(WindowRecord *record, NSUInteger index, BOOL *stop) { (void)index; (void)stop; return ![livePids containsObject:@(record.observation.pid)]; }];
-        [records removeObjectsAtIndexes:dead];
-        for (NSNumber *process in observers.allKeys) if (![livePids containsObject:process]) { AXObserverRef observer = [observers[process] pointerValue]; CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes); CFRelease(observer); [observers removeObjectForKey:process]; }
-        for (NSNumber *process in applications.allKeys) if (![livePids containsObject:process]) { [applications removeObjectForKey:process]; forgetTimeouts(process.intValue); }
-        if (!onlyProcess) initialScanComplete = YES;
-        if (!unmatched) break;
+        applications[process] = application;
+        [livePids addObject:process];
+        if (onlyProcess && application.processIdentifier != onlyProcess) continue;
+        if (!onlyProcess && (scanningForCommand ? timeoutCounts[process] != nil : timeoutRetryTimes[process] && CACurrentMediaTime() < timeoutRetryTimes[process].doubleValue)) continue;
+        AXUIElementRef appElement = AXUIElementCreateApplication(application.processIdentifier);
+        AXUIElementSetMessagingTimeout(appElement, 0.08);
+        AXObserverRef observer;
+        if (!observers[process] && AXObserverCreate(application.processIdentifier, observationCallback, &observer) == kAXErrorSuccess) {
+            BOOL registered = YES;
+            for (NSString *name in @[(__bridge NSString *)kAXWindowCreatedNotification, (__bridge NSString *)kAXFocusedWindowChangedNotification, (__bridge NSString *)kAXApplicationHiddenNotification, (__bridge NSString *)kAXApplicationShownNotification]) {
+                AXError added = AXObserverAddNotification(observer, appElement, (__bridge CFStringRef)name, NULL);
+                if (added != kAXErrorSuccess && added != kAXErrorNotificationAlreadyRegistered) registered = NO;
+            }
+            if (registered) {
+                CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes);
+                observers[process] = [NSValue valueWithPointer:observer];
+            } else {
+                // A launching application can reject registration. Retry soon, or its new windows would wait for periodic scans.
+                // Applications that keep rejecting it are retried only by periodic scans.
+                CFRelease(observer);
+                if (application.launchDate && -application.launchDate.timeIntervalSinceNow < 5) requestSettleScans(application.processIdentifier);
+            }
+        }
+        CFTypeRef windowValues = NULL;
+        readTimedOut = NO;
+        AXError scanResult = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute, &windowValues);
+        if (scanResult != kAXErrorSuccess || !windowValues || CFGetTypeID(windowValues) != CFArrayGetTypeID()) {
+            if (windowValues) CFRelease(windowValues);
+            for (WindowRecord *record in records) if (record.observation.pid == application.processIdentifier) {
+                WMWindow observation = record.observation; observation.stale = true; record.observation = observation;
+                if (record.liveness == WMRecordInvalidPending) { record.liveness = WMRecordAlive; record.invalidSince = 0; }
+            }
+            if (scanResult == kAXErrorCannotComplete) countTimeout(process);
+            CFRelease(appElement); continue;
+        }
+        forgetTimeouts(application.processIdentifier);
+        NSArray *windows = CFBridgingRelease(windowValues);
+        NSMutableDictionary<NSValue *, NSValue *> *frames = [NSMutableDictionary dictionary];
+        NSUInteger invalidCount = 0;
+        for (id object in windows) {
+            AXUIElementRef element = (__bridge AXUIElementRef)object;
+            AXUIElementSetMessagingTimeout(element, 0.08);
+            WMRect frame;
+            readInvalidElement = NO;
+            if (readFrame(element, &frame)) frames[[NSValue valueWithPointer:element]] = [NSValue valueWithBytes:&frame objCType:@encode(WMRect)];
+            else if (readInvalidElement) invalidCount++;
+            if (readTimedOut) break;
+        }
+        // Every listed window of a tracked application reading invalid is the lock revoking AX before the session reports it.
+        if (!readTimedOut && windows.count > 0 && invalidCount == windows.count && !application.terminated) {
+            BOOL hasTrackedRecord = NO;
+            for (WindowRecord *candidate in records) if (candidate.observation.pid == application.processIdentifier) { hasTrackedRecord = YES; break; }
+            if (hasTrackedRecord) {
+                CFRelease(appElement);
+                freezeRecordsForUnavailableSession();
+                return;
+            }
+        }
+        id focused = readTimedOut ? nil : attribute(appElement, kAXFocusedWindowAttribute);
+        NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
+        for (id object in windows) {
+            if (readTimedOut) break;
+            AXUIElementRef element = (__bridge AXUIElementRef)object;
+            WindowRecord *record = nil;
+            for (WindowRecord *candidate in records) if (candidate.observation.pid == application.processIdentifier && CFEqual(candidate.element, element)) { record = candidate; break; }
+            if (record) { record.liveness = WMRecordAlive; record.invalidSince = 0; }
+            NSString *subrole = attribute(element, kAXSubroleAttribute);
+            BOOL standard = [subrole isEqualToString:(__bridge NSString *)kAXStandardWindowSubrole];
+            NSValue *cachedFrame = frames[[NSValue valueWithPointer:element]];
+            if (record && (!subrole || (standard && !cachedFrame))) { [seen addObject:@(record.observation.identity)]; WMWindow observation = record.observation; observation.stale = true; record.observation = observation; continue; }
+            if (!standard || !cachedFrame) continue;
+            WMRect frame;
+            [cachedFrame getValue:&frame];
+            if (!record) {
+                if (records.count >= 1024) continue;
+                Boolean positionSettable = false, sizeSettable = false;
+                AXUIElementIsAttributeSettable(element, kAXPositionAttribute, &positionSettable);
+                AXUIElementIsAttributeSettable(element, kAXSizeAttribute, &sizeSettable);
+                CGWindowID windowID = 0;
+                if (!positionSettable || _AXUIElementGetWindow(element, &windowID) != kAXErrorSuccess || !windowID) continue;
+                record = [WindowRecord new]; record.element = (AXUIElementRef)CFRetain(element); record.windowID = windowID; record.original = frame; record.sizeSettable = sizeSettable;
+                // WindowServer can publish a new window tens of milliseconds after AX does. A window created after the first scan
+                // in an application that is not hidden opens on the current Space, so place it at once and let WindowServer
+                // confirm it within the deadline. Without that confirmation it stops being eligible.
+                BOOL revealing = revealApplication && revealApplication.processIdentifier == application.processIdentifier;
+                // WindowServer does not list a hidden application's window, so that window stays assumed until it is shown.
+                if (initialScanComplete && (!application.hidden || revealing)) record.assumedVisibleDeadline = (revealing ? revealDeadline : CACurrentMediaTime()) + 0.5;
+                WMWindow initial = {0}; initial.identity = nextIdentity++; initial.pid = application.processIdentifier; record.observation = initial;
+                [records addObject:record];
+                observer = [observers[process] pointerValue];
+                if (observer) for (NSString *name in @[(__bridge NSString *)kAXUIElementDestroyedNotification, (__bridge NSString *)kAXMovedNotification, (__bridge NSString *)kAXResizedNotification, (__bridge NSString *)kAXWindowMiniaturizedNotification, (__bridge NSString *)kAXWindowDeminiaturizedNotification]) AXObserverAddNotification(observer, element, (__bridge CFStringRef)name, (void *)(uintptr_t)initial.identity);
+            }
+            WMWindow observation = record.observation;
+            observation.frame = frame; observation.stale = false;
+            NSNumber *stackOrder = stackOrders[@(record.windowID)];
+            observation.onscreen = stackOrder || CACurrentMediaTime() < record.assumedVisibleDeadline;
+            observation.public_window_id = stackOrder ? record.windowID : 0;
+            observation.stack_order = stackOrder ? stackOrder.unsignedIntValue : UINT32_MAX;
+            observation.hit_eligible = platform_input_rect_unobscured(observation.public_window_id, frame);
+            observation.minimized = [attribute(element, kAXMinimizedAttribute) boolValue];
+            observation.fullscreen = [attribute(element, CFSTR("AXFullScreen")) boolValue];
+            observation.focused = application.active && focused && CFEqual((__bridge CFTypeRef)focused, element);
+            copyUTF8(observation.bundle, sizeof(observation.bundle), application.bundleIdentifier);
+            observation.process_token = application.launchDate ? application.launchDate.timeIntervalSinceReferenceDate : 0;
+            NSString *title = attribute(element, kAXTitleAttribute);
+            observation.title_complete = copyUTF8(observation.title, sizeof(observation.title), [title isKindOfClass:NSString.class] ? title : @"");
+            record.observation = observation;
+            [seen addObject:@(observation.identity)];
+        }
+        if (readTimedOut) {
+            // The application stopped answering partway, usually while it launches or is busy. Keep its records as they
+            // are: the windows not reached are unknown, not gone.
+            countTimeout(process);
+            if (onlyProcess) processScanRetryTime = CACurrentMediaTime() + 0.05;
+            CFRelease(appElement); continue;
+        }
+        double now = CACurrentMediaTime();
+        for (WindowRecord *record in records) {
+            if (record.observation.pid != application.processIdentifier || [seen containsObject:@(record.observation.identity)]) continue;
+            CFTypeRef role = NULL, minimized = NULL;
+            AXError roleResult = AXUIElementCopyAttributeValue(record.element, kAXRoleAttribute, &role);
+            AXError minimizedResult = AXUIElementCopyAttributeValue(record.element, kAXMinimizedAttribute, &minimized);
+            BOOL invalidHandle = roleResult == kAXErrorInvalidUIElement || minimizedResult == kAXErrorInvalidUIElement;
+            BOOL nonWindowRole = roleResult == kAXErrorSuccess && role && !CFEqual(role, kAXWindowRole);
+            WMWindow observation = record.observation;
+            observation.stale = true; observation.onscreen = false; observation.focused = false;
+            if (minimizedResult == kAXErrorSuccess && minimized && CFGetTypeID(minimized) == CFBooleanGetTypeID()) observation.minimized = CFBooleanGetValue(minimized);
+            record.observation = observation;
+            record.animationDuration = 0; record.motion = WMMotionIdle;
+            if (role) CFRelease(role);
+            if (minimized) CFRelease(minimized);
+            if (!nonWindowRole && invalidHandle && record.liveness == WMRecordAlive) {
+                record.liveness = WMRecordInvalidPending;
+                record.invalidSince = now;
+                requestSettleScans(record.observation.pid);
+            } else if (nonWindowRole || (invalidHandle && (record.liveness == WMRecordDestroyedNotified || now - record.invalidSince >= 0.5))) [pendingRemovals addObject:record];
+        }
+        CFRelease(appElement);
     }
+    if (sessionUnavailable()) { freezeRecordsForUnavailableSession(); return; }
+    if (pendingRemovals.count > 0) [records removeObjectsInArray:pendingRemovals];
+    NSIndexSet *dead = [records indexesOfObjectsPassingTest:^BOOL(WindowRecord *record, NSUInteger index, BOOL *stop) { (void)index; (void)stop; return ![livePids containsObject:@(record.observation.pid)]; }];
+    [records removeObjectsAtIndexes:dead];
+    for (NSNumber *process in observers.allKeys) if (![livePids containsObject:process]) { AXObserverRef observer = [observers[process] pointerValue]; CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes); CFRelease(observer); [observers removeObjectForKey:process]; }
+    for (NSNumber *process in applications.allKeys) if (![livePids containsObject:process]) { [applications removeObjectForKey:process]; forgetTimeouts(process.intValue); }
+    if (!onlyProcess) initialScanComplete = YES;
 }
 
 bool platform_session_attributes(uint64_t identity, HuenSessionAttributes *output) {
@@ -574,10 +557,6 @@ bool platform_frame(uint64_t identity, WMRect frame, double duration, WMFrameInt
         if (near || duration <= 0) {
             record.animationDuration = 0;
             BOOL applied = near || writeFrame(record, frame, YES);
-            // A command does not scan again after its own writes, so a window it has just placed keeps its last observation.
-            // Windows of one application parked on the same corner can be observed as not on screen, because their frames are equal.
-            // Mark a placed window as on screen, or it would be ineligible for focus and layout until the next scan.
-            if (applied && intent == WMFrameIntentVerifiedPlacement) { WMWindow observation = record.observation; observation.onscreen = true; record.observation = observation; }
             return applied;
         }
         record.animationStart = current; record.animationTime = CACurrentMediaTime(); record.animationDuration = duration; record.motion = WMMotionAnimating;

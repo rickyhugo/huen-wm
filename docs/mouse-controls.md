@@ -235,7 +235,7 @@ There is no synthetic click replay or indefinite shutdown wait.
 ## Verification limits
 
 The runtime links both native units and polls input on its normal 60 Hz main-loop timer.
-It publishes only idle, visible tiled windows with a unique public CG-to-AX match.
+It publishes only idle, visible tiled windows that WindowServer lists on screen.
 Any positive-area overlap by an earlier public CG window conservatively blocks the whole tile.
 The manager's own presentation windows are excluded from that occlusion check.
 This can suppress gestures on an otherwise usable exposed part of a partially obscured tile.
