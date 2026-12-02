@@ -59,6 +59,67 @@ pub fn @"switching to an application from an empty workspace shows its workspace
     try expect(manager.keyboardFocus() == page, "window {d} to have keyboard focus, got window {?d}", .{ page, manager.keyboardFocus() });
 }
 
+pub fn @"a popover keeps keyboard focus while the pointer crosses another window"(manager: *Manager) !void {
+    const browser = manager.addApp("com.example.browser");
+    const editor = manager.addApp("com.example.editor");
+    const page = manager.addWindow(browser, .{ .title = "Page" });
+    const code = manager.addWindow(editor, .{ .title = "Code" });
+    try manager.start();
+    manager.tick(3);
+    manager.userFocus(page);
+    manager.movePointer(manager.frame(page).left + 20, manager.frame(page).top + 20);
+    manager.tick(3);
+    manager.openPopover();
+    manager.tick(2);
+    manager.movePointer(manager.frame(code).left + 20, manager.frame(code).top + 20);
+    manager.tick(2);
+    manager.movePointer(manager.frame(code).left + 40, manager.frame(code).top + 40);
+    manager.elapse(1);
+    try expect(manager.world.popover, "the popover to keep keyboard focus, got window {?d}", .{manager.keyboardFocus()});
+}
+
+pub fn @"the window under the pointer takes keyboard focus once the popover closes"(manager: *Manager) !void {
+    const browser = manager.addApp("com.example.browser");
+    const editor = manager.addApp("com.example.editor");
+    const page = manager.addWindow(browser, .{ .title = "Page" });
+    const code = manager.addWindow(editor, .{ .title = "Code" });
+    try manager.start();
+    manager.tick(3);
+    manager.userFocus(page);
+    manager.movePointer(manager.frame(page).left + 20, manager.frame(page).top + 20);
+    manager.tick(3);
+    manager.openPopover();
+    manager.tick(2);
+    manager.movePointer(manager.frame(code).left + 20, manager.frame(code).top + 20);
+    manager.tick(2);
+    manager.closePopover();
+    manager.elapse(1);
+    manager.movePointer(manager.frame(code).left + 40, manager.frame(code).top + 40);
+    manager.tick(3);
+    try expect(manager.keyboardFocus() == code, "window {d} to have keyboard focus, got window {?d}", .{ code, manager.keyboardFocus() });
+}
+
+pub fn @"a floating window that opens away from the pointer keeps keyboard focus until the pointer has been inside it"(manager: *Manager) !void {
+    manager.world.config.rules = &.{.{ .bundle = "com.example.dialog", .floating = true }};
+    const editor = manager.addApp("com.example.editor");
+    const prompt = manager.addApp("com.example.dialog");
+    const code = manager.addWindow(editor, .{ .title = "Code" });
+    try manager.start();
+    manager.tick(3);
+    manager.movePointer(100, 100);
+    manager.tick(3);
+    const dialog = manager.addWindow(prompt, .{ .title = "Sign in", .frame = .{ .left = 500, .top = 300, .width = 400, .height = 300 } });
+    manager.tick(3);
+    manager.movePointer(150, 120);
+    manager.elapse(1);
+    try expect(manager.keyboardFocus() == dialog, "window {d} to keep keyboard focus while the pointer crosses window {d}, got window {?d}", .{ dialog, code, manager.keyboardFocus() });
+    manager.movePointer(700, 450);
+    manager.tick(3);
+    manager.movePointer(100, 100);
+    manager.tick(3);
+    try expect(manager.keyboardFocus() == code, "window {d} to take keyboard focus after the pointer left window {d}, got window {?d}", .{ code, dialog, manager.keyboardFocus() });
+}
+
 pub fn @"a window in native fullscreen takes keyboard focus without a transition error"(manager: *Manager) !void {
     const editor = manager.addApp("com.example.editor");
     const player = manager.addApp("com.example.player");

@@ -37,6 +37,7 @@ pub extern "c" fn platform_read_frame(identity: u64, frame: *WMRect) bool;
 pub extern "c" fn platform_adopt_original(identity: u64, frame: WMRect, actual: *WMRect) bool;
 pub extern "c" fn platform_focus(identity: u64) bool;
 pub extern "c" fn platform_focused_window() u64;
+pub extern "c" fn platform_unmanaged_focus() bool;
 pub extern "c" fn platform_clear_focus() void;
 pub extern "c" fn platform_launch(bundle: [*:0]const u8, new_instance: bool, hidden: bool) u64;
 pub const WMLaunchStatus = extern struct { request_id: u64, state: c_int, message: [256]u8 };

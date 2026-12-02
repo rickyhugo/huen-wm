@@ -792,6 +792,26 @@ uint64_t platform_focused_window(void) {
     return 0;
 }
 
+bool platform_unmanaged_focus(void) {
+    AXUIElementRef systemWide = AXUIElementCreateSystemWide();
+    AXUIElementSetMessagingTimeout(systemWide, 0.08);
+    id application = attribute(systemWide, kAXFocusedApplicationAttribute);
+    CFRelease(systemWide);
+    if (!application || CFGetTypeID((__bridge CFTypeRef)application) != AXUIElementGetTypeID()) return false;
+    AXUIElementRef appElement = (__bridge AXUIElementRef)application;
+    pid_t process = 0;
+    if (AXUIElementGetPid(appElement, &process) != kAXErrorSuccess || process == getpid()) return false;
+    AXUIElementSetMessagingTimeout(appElement, 0.08);
+    id window = attribute(appElement, kAXFocusedWindowAttribute);
+    if (!window || CFGetTypeID((__bridge CFTypeRef)window) != AXUIElementGetTypeID()) return false;
+    for (WindowRecord *record in records) if (record.observation.pid == process && CFEqual(record.element, (__bridge CFTypeRef)window)) return false;
+    // An application can keep focus on a window it has hidden. Only a window on screen holds focus against the pointer.
+    CGWindowID windowID = 0;
+    if (_AXUIElementGetWindow((__bridge AXUIElementRef)window, &windowID) != kAXErrorSuccess || !windowID) return false;
+    NSArray *listed = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, windowID));
+    return [listed.firstObject[(__bridge NSString *)kCGWindowIsOnscreen] boolValue];
+}
+
 static void revealLaunchedApplication(void) {
     NSRunningApplication *application = revealApplication;
     if (!application) return;

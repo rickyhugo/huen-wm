@@ -33,6 +33,10 @@ const hover_retry = 0.5;
 var hover_request: ?u64 = null;
 var hover_requested: f64 = -std.math.inf(f64);
 
+// The focused window that the pointer has been inside since it took focus. A floating window that took focus away from the
+// pointer, as a dialog that opens, keeps it while the pointer crosses other windows on its way there.
+var pointer_reached: ?u64 = null;
+
 // When the window that had focus last went away, so focus that macOS then hands to another window is not taken for a request.
 var focus_lost: f64 = -std.math.inf(f64);
 
@@ -77,7 +81,11 @@ pub fn followPointer() void {
     last_pointer = point;
     if (previous == null) return;
     if (previous.?.left == point.left and previous.?.top == point.top) return;
-    if (!desktop.config().focus_follows_mouse or desktop.isSuspended() or scene.pending() or routing.blocked() or native.platform_pointer_buttons()) return;
+    if (!desktop.config().focus_follows_mouse) return;
+    if (focused) |identity| if (desktop.windowIndex(identity)) |index| if (contains(desktop.windows()[index].observation.frame, point)) {
+        pointer_reached = identity;
+    };
+    if (desktop.isSuspended() or scene.pending() or routing.blocked() or native.platform_pointer_buttons()) return;
     const window_id = native.platform_window_at(point);
     if (window_id == 0) return;
     for (desktop.windows()) |window| {
@@ -87,9 +95,27 @@ pub fn followPointer() void {
         if (hover_request == window.identity and now - hover_requested < hover_retry) return;
         hover_request = window.identity;
         hover_requested = now;
+        if (holdsFocus()) return;
+        pointer_reached = window.identity;
         _ = verify(window.identity);
         return;
     }
+}
+
+// Whether the pointer passing over a window must leave focus where it is. A window that took focus without the pointer
+// keeps it until the pointer reaches it, so moving toward it does not dismiss it or hide it behind the window it crosses.
+// A floating window releases focus once the pointer has been inside it. A popover, a passkey or Touch ID prompt, or another
+// window the manager does not manage closes when it loses focus and has no frame the manager knows, so it keeps focus until
+// a click or a key moves focus.
+fn holdsFocus() bool {
+    if (focused) |identity| if (desktop.windowIndex(identity)) |index| {
+        if (desktop.windows()[index].floating and pointer_reached != identity) return true;
+    };
+    return native.platform_unmanaged_focus();
+}
+
+fn contains(frame: Rect, point: native.WMPoint) bool {
+    return point.left >= frame.left and point.left < frame.left + frame.width and point.top >= frame.top and point.top < frame.top + frame.height;
 }
 
 fn rememberFocus(identity: u64) void {
@@ -133,6 +159,7 @@ pub fn verify(identity: u64) bool {
 // workspace transition. A tick reads focus from the last scan, and a scan of one application leaves the focus of the
 // others as it was, so a tick confirms a request against live focus.
 pub fn observe(observed: ?u64, settle: bool) void {
+    if (observed != focused) pointer_reached = null;
     focused = observed;
     if (observed) |identity| if (desktop.windowIndex(identity)) |slot| if (desktop.windows()[slot].visible()) {
         desktop.windows()[slot].urgent = false;

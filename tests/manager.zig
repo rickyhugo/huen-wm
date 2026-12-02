@@ -225,6 +225,23 @@ pub const Manager = struct {
         self.world.scan_needed = true;
     }
 
+    /// The user moves the pointer. The manager reads it on the next tick.
+    pub fn movePointer(self: *Manager, left: f64, top: f64) void {
+        self.world.pointer = .{ .left = left, .top = top };
+    }
+
+    /// The focused window's application opens a popover, as Chrome's passkey prompt, that takes keyboard focus.
+    pub fn openPopover(self: *Manager) void {
+        self.world.popover = true;
+        self.world.scan_needed = true;
+    }
+
+    /// The user answers the popover, and keyboard focus returns to the window that opened it.
+    pub fn closePopover(self: *Manager) void {
+        self.world.popover = false;
+        self.world.scan_needed = true;
+    }
+
     /// The user clicks the green button: macOS moves the window to a Space of its own, where it fills the display and
     /// has keyboard focus.
     pub fn enterNativeFullscreen(self: *Manager, identity: u64) void {
