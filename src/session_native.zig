@@ -63,12 +63,12 @@ export fn huen_session_display_uuid(display: u32, output: [*]u8, capacity: usize
     return copyString(string, output[0..capacity]);
 }
 
+// macOS moves `kern.boottime` when it corrects the wall clock, so a checkpoint written later in the same boot would not
+// match a token read at start. The boot session UUID stays the same for the whole boot.
 export fn huen_session_boot_identity(output: [*]u8, capacity: usize) bool {
-    var boot = std.mem.zeroes(libc.timeval);
-    var length: usize = @sizeOf(libc.timeval);
-    if (libc.sysctlbyname("kern.boottime", &boot, &length, null, 0) != 0 or length != @sizeOf(libc.timeval)) return false;
-    _ = std.fmt.bufPrintSentinel(output[0..capacity], "{d}.{d:0>6}", .{ boot.sec, boot.usec }, 0) catch return false;
-    return true;
+    var length: usize = capacity;
+    if (libc.sysctlbyname("kern.bootsessionuuid", output, &length, null, 0) != 0 or length < 2) return false;
+    return output[length - 1] == 0;
 }
 
 fn privateFile(descriptor: libc.fd_t, kind: libc.mode_t, permissions: libc.mode_t) bool {

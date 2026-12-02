@@ -11,7 +11,7 @@ There is no background or dirty checkpoint writer.
 `Scope.config` is the caller's active configuration identity or hash.
 `Scope.filter` is the exact active application filter, including an empty filter.
 `Scope.boot` is the current boot identity.
-`huen_session_boot_identity` supplies a public `kern.boottime` token.
+`huen_session_boot_identity` supplies the public `kern.bootsessionuuid`. It does not use `kern.boottime`, which macOS moves when it corrects the wall clock.
 All three values must match at load.
 Configuration identities must encode relevant configuration content, not only a path.
 Changing the configuration identity rejects the whole checkpoint.
