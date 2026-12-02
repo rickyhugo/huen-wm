@@ -109,7 +109,7 @@ Process replacement and reboot do not match.
 ## Lifecycle API
 
 `load(allocator, scope)` returns `Loaded` with `none`, `ready`, or `rejected`.
-A rejected result includes `storage`, `schema`, `scope`, or `unclean`.
+A rejected result includes `storage`, `schema`, `scope`, `config`, `filter`, `boot`, or `unclean`. `scope` means the current scope cannot name a checkpoint. `config`, `filter`, and `boot` name the part of a found checkpoint's scope that differs.
 `Loaded.parsed` holds the bounded, validated snapshot when the result is `ready`.
 The caller releases it with `parsed.deinit()`.
 

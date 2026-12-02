@@ -103,7 +103,9 @@ pub const Snapshot = struct {
     homes: []const Home = &.{},
 };
 pub const Diagnostic = enum { none, ready, rejected };
-pub const Rejection = enum { storage, schema, scope, unclean };
+// `scope` is a current scope that cannot name a checkpoint. A checkpoint of another configuration, filter or boot names the
+// part that differs.
+pub const Rejection = enum { storage, schema, scope, config, filter, boot, unclean };
 pub const Loaded = struct {
     diagnostic: Diagnostic,
     rejection: ?Rejection = null,
@@ -127,7 +129,9 @@ pub fn load(allocator: std.mem.Allocator, scope: Scope) Loaded {
     const rejection: Rejection = rejection: {
         validate(parsed.value) catch break :rejection .schema;
         const saved = parsed.value.scope;
-        if (!std.mem.eql(u8, saved.config, scope.config) or !std.mem.eql(u8, saved.filter, scope.filter) or !std.mem.eql(u8, saved.boot, scope.boot)) break :rejection .scope;
+        if (!std.mem.eql(u8, saved.config, scope.config)) break :rejection .config;
+        if (!std.mem.eql(u8, saved.filter, scope.filter)) break :rejection .filter;
+        if (!std.mem.eql(u8, saved.boot, scope.boot)) break :rejection .boot;
         if (parsed.value.clean) return .{ .diagnostic = .ready, .parsed = parsed };
         break :rejection .unclean;
     };

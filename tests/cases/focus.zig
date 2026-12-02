@@ -75,7 +75,7 @@ pub fn @"a popover keeps keyboard focus while the pointer crosses another window
     manager.tick(2);
     manager.movePointer(manager.frame(code).left + 40, manager.frame(code).top + 40);
     manager.elapse(1);
-    try expect(manager.world.popover, "the popover to keep keyboard focus, got window {?d}", .{manager.keyboardFocus()});
+    try expect(manager.world.popover != null, "the popover to keep keyboard focus, got window {?d}", .{manager.keyboardFocus()});
 }
 
 pub fn @"the window under the pointer takes keyboard focus once the popover closes"(manager: *Manager) !void {

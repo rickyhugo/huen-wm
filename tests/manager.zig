@@ -232,13 +232,13 @@ pub const Manager = struct {
 
     /// The focused window's application opens a popover, as Chrome's passkey prompt, that takes keyboard focus.
     pub fn openPopover(self: *Manager) void {
-        self.world.popover = true;
+        self.world.popover = .{ .left = 300, .top = 300, .width = 200, .height = 120 };
         self.world.scan_needed = true;
     }
 
     /// The user answers the popover, and keyboard focus returns to the window that opened it.
     pub fn closePopover(self: *Manager) void {
-        self.world.popover = false;
+        self.world.popover = null;
         self.world.scan_needed = true;
     }
 

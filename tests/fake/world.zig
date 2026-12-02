@@ -120,7 +120,7 @@ pub const World = struct {
     observe_active: bool = false,
     pointer_buttons: bool = false,
     /// A window the manager does not manage, as a passkey popover, has keyboard focus. It closes when it loses focus.
-    popover: bool = false,
+    popover: ?Rect = null,
     closing: ?struct { identity: u64, token: f64 } = null,
     stopping: bool = false,
     stopped: bool = false,
@@ -226,7 +226,7 @@ pub const World = struct {
         observation.onscreen = !truth.minimized and self.listed(truth.frame);
         observation.public_window_id = if (observation.onscreen) @truncate(truth.identity) else 0;
         observation.hit_eligible = observation.public_window_id != 0;
-        observation.focused = self.focused == truth.identity and !self.popover;
+        observation.focused = self.focused == truth.identity and self.popover == null;
         observation.title_complete = true;
         observation.process_token = owner.launch;
         observation.stack_order = if (self.listed(truth.frame) and !truth.minimized) in_front else std.math.maxInt(u32);

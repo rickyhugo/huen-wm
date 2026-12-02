@@ -37,9 +37,10 @@ bool platform_focus(uint64_t identity);
 // Activates the manager, which has no windows, so no window has keyboard focus.
 void platform_clear_focus(void);
 uint64_t platform_focused_window(void);
-// Whether keyboard focus is on an on-screen window the manager does not manage, as a popover, a passkey or Touch ID
-// prompt, or a launcher panel. It asks the process that has keyboard focus, which can be an agent without a Dock icon.
-bool platform_unmanaged_focus(void);
+// The WindowServer ID and frame of the on-screen window that has keyboard focus when the manager does not manage it, as a
+// popover, a passkey or Touch ID prompt, or a launcher panel, or 0. It asks the process that has keyboard focus, which can
+// be an agent without a Dock icon.
+uint32_t platform_unmanaged_focus(WMRect *frame);
 uint64_t platform_launch(const char *bundle, bool new_instance, bool hidden);
 int platform_regex_match(const char *pattern, const char *text, size_t length);
 typedef struct { uint64_t request_id; int state; char message[256]; } WMLaunchStatus;

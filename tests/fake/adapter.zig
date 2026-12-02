@@ -124,26 +124,27 @@ export fn platform_focus(identity: u64) bool {
     if (entry.observation.minimized or entry.observation.stale or world.window(identity) == null) return false;
     if (!world.answer(entry.observation.pid)) return false;
     world.focused = identity;
-    world.popover = false;
+    world.popover = null;
     world.raise(identity);
     return true;
 }
 
 export fn platform_clear_focus() void {
     world.focused = 0;
-    world.popover = false;
+    world.popover = null;
 }
 
 export fn platform_focused_window() u64 {
-    if (world.popover) return 0;
+    if (world.popover != null) return 0;
     const identity = world.focused;
     if (identity == 0 or world.window(identity) == null) return 0;
     const entry = world.record(identity) orelse return 0;
     return if (entry.observation.stale) 0 else identity;
 }
 
-export fn platform_unmanaged_focus() bool {
-    return world.popover;
+export fn platform_unmanaged_focus(frame: *abi.Rect) u32 {
+    frame.* = world.popover orelse return 0;
+    return 9999;
 }
 
 export fn platform_session_attributes(identity: u64, output: *abi.SessionAttributes) bool {
