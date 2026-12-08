@@ -110,7 +110,8 @@ pub fn followPointer() void {
         if (holdsFocus(now)) return;
         hover_request = window.identity;
         hover_requested = now;
-        _ = verify(window.identity);
+        // Hover focus leaves the window order as it is, so a floating window the pointer leaves stays in front.
+        _ = requestFocus(window.identity, false);
         return;
     }
 }
@@ -151,11 +152,11 @@ fn rememberFocus(identity: u64) void {
 
 const FocusRequest = enum { failed, accepted, verified };
 
-fn requestFocus(identity: u64) FocusRequest {
+fn requestFocus(identity: u64, raise: bool) FocusRequest {
     activated = native.platform_monotonic();
     const warp = warp_on_focus == identity;
     warp_on_focus = null;
-    if (!native.platform_focus(identity)) {
+    if (!native.platform_focus(identity, raise)) {
         last_requested = null;
         return .failed;
     }
@@ -173,7 +174,7 @@ fn requestFocus(identity: u64) FocusRequest {
 }
 
 pub fn verify(identity: u64) bool {
-    return requestFocus(identity) == .verified;
+    return requestFocus(identity, true) == .verified;
 }
 
 // Records a native focus change. A command leaves an activation request to the next tick, and so does a tick during a
@@ -232,7 +233,7 @@ pub fn observe(observed: ?u64, settle: bool) void {
             _ = scene.jump(identity, desktop.activeDisplay());
         } else if (previous) |holder_identity| if (desktop.windowIndex(holder_identity)) |holder_index| {
             const holder = desktop.windows()[holder_index];
-            if (holder.visible() and !holder.parked and native.platform_focus(holder.identity)) {
+            if (holder.visible() and !holder.parked and native.platform_focus(holder.identity, true)) {
                 focused = previous;
                 return;
             }
@@ -330,7 +331,7 @@ fn focusWorkspaceTarget(displayIdentity: u32, focus_target: ?u64) ?u64 {
             };
             if (!transaction.commit()) return null;
         }
-        if (requestFocus(identity) == .failed) return null;
+        if (requestFocus(identity, true) == .failed) return null;
         requested = identity;
     } else {
         activated = native.platform_monotonic();
@@ -370,7 +371,7 @@ pub fn cycle(request: commands.Cycle, slot: usize) reply.Reply {
     const display = &desktop.displays()[slot];
     var identities: [1024]u64 = undefined;
     const target = selector.cycleTarget(readingOrder(display.identity, request.kind, &identities), focused, request.step) orelse return reply.failure("NoWindowToCycle");
-    const result = requestFocus(target);
+    const result = requestFocus(target, true);
     if (result != .failed) warpTo(target);
     return reply.json(.{ .ok = true, .accepted = true, .verified = result == .verified, .target = target });
 }
@@ -411,7 +412,7 @@ pub fn toward(source_index: usize, request: commands.Focus) reply.Reply {
         break :wrapped forward_target orelse wrap_target;
     } else neighbor(source_index, request.direction) orelse return reply.failure("NoWindowInDirection");
     const identity = desktop.windows()[target].identity;
-    const result = requestFocus(identity);
+    const result = requestFocus(identity, true);
     if (result != .failed) warpTo(identity);
     return reply.json(.{ .ok = true, .accepted = true, .verified = result == .verified, .target = identity });
 }

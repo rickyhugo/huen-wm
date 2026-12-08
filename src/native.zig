@@ -35,7 +35,7 @@ pub extern "c" fn platform_displays(output: [*]WMDisplay, capacity: usize) usize
 pub extern "c" fn platform_frame(identity: u64, frame: WMRect, duration: f64, intent: WMFrameIntent) bool;
 pub extern "c" fn platform_read_frame(identity: u64, frame: *WMRect) bool;
 pub extern "c" fn platform_adopt_original(identity: u64, frame: WMRect, actual: *WMRect) bool;
-pub extern "c" fn platform_focus(identity: u64) bool;
+pub extern "c" fn platform_focus(identity: u64, raise: bool) bool;
 pub extern "c" fn platform_focused_window() u64;
 pub extern "c" fn platform_unmanaged_focus(frame: *WMRect) u32;
 pub extern "c" fn platform_clear_focus() void;

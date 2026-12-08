@@ -14,7 +14,13 @@ Accessibility has no public link from a window to its WindowServer window ID.
 Without that link, a window can be matched to WindowServer's on-screen list only by frame, and windows of one application that share a frame cannot be told apart.
 The adapter therefore reads each window's ID once with the private `_AXUIElementGetWindow`.
 The function works with SIP enabled, and yabai, AeroSpace, Amethyst, and Rectangle depend on it.
-It is the only private function the manager calls.
+
+Activating an application through public API brings its windows forward.
+Hover focus must not, or a floating window that the pointer leaves goes behind the tile it crosses.
+The adapter therefore makes the hovered application frontmost and its window key with the private SkyLight functions `_SLPSSetFrontProcessWithOptions` and `SLPSPostEventRecordTo`, as yabai's autofocus does.
+They work with SIP enabled.
+The adapter loads them at run time and raises the window when they are missing.
+These three are the only private functions the manager calls.
 
 ## Workspaces
 

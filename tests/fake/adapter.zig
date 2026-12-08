@@ -119,13 +119,13 @@ export fn platform_adopt_original(identity: u64, frame: abi.Rect, actual: *abi.R
 
 export fn platform_settle_budget_begin() void {}
 
-export fn platform_focus(identity: u64) bool {
+export fn platform_focus(identity: u64, raise: bool) bool {
     const entry = world.record(identity) orelse return false;
     if (entry.observation.minimized or entry.observation.stale or world.window(identity) == null) return false;
     if (!world.answer(entry.observation.pid)) return false;
     world.focused = identity;
     world.popover = null;
-    world.raise(identity);
+    if (raise) world.raise(identity);
     return true;
 }
 

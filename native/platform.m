@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <dlfcn.h>
 #include "platform.h"
 #include "corner.h"
 #include "scene.h"
@@ -18,6 +19,12 @@
 
 // Private, and available with SIP enabled. It is the only exact link from an AX window to its WindowServer window.
 extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identifier);
+
+// Private SkyLight calls, available with SIP enabled, that make an application frontmost and one of its windows key without
+// bringing its windows forward. yabai's autofocus uses them. They load at run time, so a macOS without them raises instead.
+static CGError (*setFrontProcess)(ProcessSerialNumber *process, uint32_t window, unsigned long options);
+static CGError (*postEventRecord)(ProcessSerialNumber *process, uint8_t *bytes);
+static const unsigned long frontWithoutWindows = 0x400;
 
 typedef NS_ENUM(NSInteger, WMRecordLiveness) { WMRecordAlive, WMRecordDestroyedNotified, WMRecordInvalidPending };
 typedef NS_ENUM(NSInteger, WMCornerMeasurement) { WMCornerUnmeasured, WMCornerMeasuring, WMCornerMeasured, WMCornerUnmeasurable };
@@ -764,8 +771,72 @@ bool platform_adopt_original(uint64_t identity, WMRect frame, WMRect *actual) {
     return false;
 }
 
-bool platform_focus(uint64_t identity) {
+static BOOL loadSkyLight(void) {
+    static dispatch_once_t loaded;
+    dispatch_once(&loaded, ^{
+        void *library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY);
+        if (!library) return;
+        setFrontProcess = dlsym(library, "_SLPSSetFrontProcessWithOptions");
+        postEventRecord = dlsym(library, "SLPSPostEventRecordTo");
+    });
+    return setFrontProcess && postEventRecord;
+}
+
+// An event record declares 0xf8 bytes, but WindowServer reads past them on macOS 14 and later, so the buffer is larger
+// and zeroed.
+typedef struct { _Alignas(8) uint8_t bytes[0x100]; } SkyLightEventRecord;
+
+// The records that WindowServer sends an application when one of its windows becomes key or stops being key.
+static void postWindowActivation(ProcessSerialNumber *process, CGWindowID windowID, BOOL active) {
+    SkyLightEventRecord record = { .bytes = { [0x04] = 0xf8, [0x08] = 0x0d, [0x8a] = active ? 0x01 : 0x02 } };
+    memcpy(record.bytes + 0x3c, &windowID, sizeof(windowID));
+    postEventRecord(process, record.bytes);
+}
+
+// A press and release that make the window key. They land far outside every display, so no application takes them for a
+// click on its content or chrome.
+static BOOL postMakeKey(ProcessSerialNumber *process, CGWindowID windowID) {
+    SkyLightEventRecord record = { .bytes = { [0x04] = 0xf8, [0x3a] = 0x10 } };
+    memcpy(record.bytes + 0x3c, &windowID, sizeof(windowID));
+    const double outside = 300000.0;
+    for (size_t offset = 0x10; offset < 0x30; offset += sizeof(outside)) memcpy(record.bytes + offset, &outside, sizeof(outside));
+    record.bytes[0x08] = 0x01;
+    if (postEventRecord(process, record.bytes) != kCGErrorSuccess) return NO;
+    record.bytes[0x08] = 0x02;
+    return postEventRecord(process, record.bytes) == kCGErrorSuccess;
+}
+
+static BOOL focusWithoutRaise(WindowRecord *record) {
+    ProcessSerialNumber process;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (GetProcessForPID(record.observation.pid, &process) != noErr) return NO;
+#pragma clang diagnostic pop
+    // Within the frontmost application, the window that is key now must hear that it stopped being key.
+    if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == record.observation.pid) {
+        AXUIElementRef appElement = AXUIElementCreateApplication(record.observation.pid);
+        AXUIElementSetMessagingTimeout(appElement, 0.08);
+        id keyWindow = attribute(appElement, kAXFocusedWindowAttribute);
+        CFRelease(appElement);
+        CGWindowID keyWindowID = 0;
+        if (keyWindow && CFGetTypeID((__bridge CFTypeRef)keyWindow) == AXUIElementGetTypeID()) _AXUIElementGetWindow((__bridge AXUIElementRef)keyWindow, &keyWindowID);
+        if (keyWindowID && keyWindowID != record.windowID) {
+            postWindowActivation(&process, keyWindowID, NO);
+            // Some applications ignore both records when they arrive together.
+            usleep(10000);
+            postWindowActivation(&process, record.windowID, YES);
+        }
+    }
+    if (setFrontProcess(&process, record.windowID, frontWithoutWindows) != kCGErrorSuccess) return NO;
+    return postMakeKey(&process, record.windowID);
+}
+
+bool platform_focus(uint64_t identity, bool raise) {
     for (WindowRecord *record in records) if (record.observation.identity == identity && !record.observation.minimized && !record.observation.fullscreen && !record.observation.stale) {
+        if (!raise && loadSkyLight()) {
+            dirty = YES;
+            return focusWithoutRaise(record);
+        }
         NSRunningApplication *application = [NSRunningApplication runningApplicationWithProcessIdentifier:record.observation.pid];
         BOOL activated = [application activateWithOptions:0];
         AXError raised = AXUIElementPerformAction(record.element, kAXRaiseAction);

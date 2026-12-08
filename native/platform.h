@@ -33,7 +33,8 @@ bool platform_read_frame(uint64_t identity, WMRect *frame);
 // Makes `frame` the geometry that restore writes back, writes it, and stores the readback in `actual` when readable.
 // Returns whether the readback is near `frame`. A window that did not get there stays eligible for restore.
 bool platform_adopt_original(uint64_t identity, WMRect frame, WMRect *actual);
-bool platform_focus(uint64_t identity);
+// Without `raise`, the window takes keyboard focus and stays where it is in the window order.
+bool platform_focus(uint64_t identity, bool raise);
 // Activates the manager, which has no windows, so no window has keyboard focus.
 void platform_clear_focus(void);
 uint64_t platform_focused_window(void);
